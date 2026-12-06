@@ -2,8 +2,10 @@
 
 - `plate_with_hole.geo`: deterministic 2D fixture with explicit physical
   groups.
-- `from_step.geo`: template for a STEP import (SolidCraft export).
-- `generate_fixtures.sh`: runs Gmsh, writes the MSH 2.2 fixture, its metadata
+- `plate_from_step.geo`: imports the SolidCraft STEP export
+  (`fixtures/cad/plate.step`) and groups boundaries by bounding box.
+- `from_step.geo`: template for another STEP import.
+- `generate_fixtures.sh`: runs Gmsh, writes the MSH 2.2 fixtures, their metadata
   and updates the checksums.
 
 ## Why MSH 2.2

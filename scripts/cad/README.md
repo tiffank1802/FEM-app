@@ -7,7 +7,8 @@ Gmsh can import.
 solidcraft-cli run --script-relative plate.json
 ```
 
-The script writes `plate.step` next to itself. Check the available commands and
+The script writes `fixtures/cad/plate.step` (paths are resolved relative to the
+script because of `--script-relative`). Check the available commands and
 their parameters in your installed version:
 
 ```sh
