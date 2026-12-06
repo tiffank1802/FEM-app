@@ -71,6 +71,18 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
+The same configurations are available as CMake presets:
+
+```sh
+cmake --preset contracts
+cmake --build --preset contracts
+ctest --preset contracts
+
+cmake --preset dealii
+cmake --build --preset dealii
+ctest --preset dealii
+```
+
 ## Fixtures
 
 Fixtures are committed Gmsh MSH 2.2 files. Verify them with:
@@ -88,6 +100,14 @@ scripts/worktree.sh create cad-mesh
 scripts/worktree.sh create dealii-io
 scripts/worktree.sh create infra
 scripts/worktree.sh list
+```
+
+If a branch already exists, `create` reuses it instead of failing. Remove a
+worktree after its merge, and prune stale entries:
+
+```sh
+scripts/worktree.sh remove cad-mesh
+scripts/worktree.sh prune
 ```
 
 Worktrees are created next to the repository, in `../fem-wt/<name>`, unless
