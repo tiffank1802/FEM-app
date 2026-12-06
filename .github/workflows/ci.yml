@@ -1,0 +1,36 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DFEM_WITH_DEALII=OFF -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  dealii:
+    # Enable with a repository variable FEM_DEALII_CI=true once the
+    # development container has been validated in CI.
+    if: vars.FEM_DEALII_CI == 'true'
+    runs-on: ubuntu-latest
+    container:
+      image: dealii/dealii:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: apt-get update && apt-get install -y --no-install-recommends gmsh ninja-build git
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DFEM_REQUIRE_DEALII=ON -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Test
+        run: ctest --test-dir build --output-on-failure

@@ -1,0 +1,10 @@
+{
+  "source": "3d/tetra.msh",
+  "unit": "mm",
+  "boundary_names": {
+    "1": "boundary"
+  },
+  "material_names": {
+    "1": "domain"
+  }
+}

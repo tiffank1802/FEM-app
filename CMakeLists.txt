@@ -1,0 +1,52 @@
+cmake_minimum_required(VERSION 3.20)
+project(fem_app VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+option(FEM_WITH_DEALII "Build targets that depend on deal.II" ON)
+option(FEM_REQUIRE_DEALII "Fail configuration when deal.II is not found" OFF)
+
+add_library(fem_contracts INTERFACE)
+target_include_directories(fem_contracts INTERFACE
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+)
+target_compile_features(fem_contracts INTERFACE cxx_std_20)
+
+include(CTest)
+
+if(BUILD_TESTING)
+  add_executable(test_mesh_meta tests/test_mesh_meta.cc)
+  target_link_libraries(test_mesh_meta PRIVATE fem_contracts)
+  add_test(NAME contracts.mesh_meta COMMAND test_mesh_meta)
+endif()
+
+if(FEM_WITH_DEALII)
+  find_package(deal.II 9.5 QUIET)
+  if(deal.II_FOUND)
+    deal_ii_initialize_cached_variables()
+    add_subdirectory(src)
+    add_subdirectory(apps)
+
+    if(BUILD_TESTING)
+      add_executable(test_mesh_reader tests/test_mesh_reader.cc)
+      target_link_libraries(test_mesh_reader PRIVATE fem_io)
+      target_compile_definitions(test_mesh_reader PRIVATE
+        FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+      )
+      deal_ii_setup_target(test_mesh_reader)
+      add_test(NAME io.mesh_reader COMMAND test_mesh_reader)
+    endif()
+  elseif(FEM_REQUIRE_DEALII)
+    message(FATAL_ERROR
+      "deal.II 9.5+ was not found. Install it, or configure with -DFEM_WITH_DEALII=OFF."
+    )
+  else()
+    message(WARNING
+      "deal.II not found: building contracts-only targets. "
+      "Use -DFEM_WITH_DEALII=OFF to silence this warning."
+    )
+  endif()
+endif()
