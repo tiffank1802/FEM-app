@@ -28,4 +28,31 @@ cat > fixtures/2d/plate_with_hole.json <<'JSON'
 }
 JSON
 
+if [[ ! -f fixtures/cad/plate.step ]]; then
+  echo "fixtures/cad/plate.step is missing; run the SolidCraft export first" >&2
+  exit 1
+fi
+
+mkdir -p fixtures/3d
+
+gmsh -3 scripts/mesh/plate_from_step.geo -o fixtures/3d/plate_from_step.msh
+
+cat > fixtures/3d/plate_from_step.json <<'JSON'
+{
+  "source": "3d/plate_from_step.msh",
+  "unit": "mm",
+  "boundary_names": {
+    "1": "bottom",
+    "2": "top",
+    "3": "x_min",
+    "4": "x_max",
+    "5": "y_min",
+    "6": "y_max"
+  },
+  "material_names": {
+    "1": "domain"
+  }
+}
+JSON
+
 scripts/make_fixtures.sh --update

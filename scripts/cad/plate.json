@@ -22,7 +22,7 @@
     {
       "command": "file.export",
       "params": {
-        "path": "plate.step"
+        "path": "../../fixtures/cad/plate.step"
       }
     }
   ]

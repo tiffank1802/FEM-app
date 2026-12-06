@@ -16,9 +16,9 @@ Curve Loop(4) = {5};
 Plane Surface(2) = {3, 4};
 
 // Physical groups become boundary/material ids in deal.II.
-Physical Surface(1) = {2};
-Physical Curve(1) = {1}; // bottom
-Physical Curve(2) = {2}; // right
-Physical Curve(3) = {3}; // top
-Physical Curve(4) = {4}; // left
-Physical Curve(5) = {5}; // hole
+Physical Surface("domain", 1) = {2};
+Physical Curve("bottom", 1) = {1};
+Physical Curve("right", 2) = {2};
+Physical Curve("top", 3) = {3};
+Physical Curve("left", 4) = {4};
+Physical Curve("hole", 5) = {5};
