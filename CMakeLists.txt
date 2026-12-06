@@ -21,6 +21,13 @@ if(BUILD_TESTING)
   add_executable(test_mesh_meta tests/test_mesh_meta.cc)
   target_link_libraries(test_mesh_meta PRIVATE fem_contracts)
   add_test(NAME contracts.mesh_meta COMMAND test_mesh_meta)
+
+  add_executable(test_msh_meta tests/test_msh_meta.cc)
+  target_link_libraries(test_msh_meta PRIVATE fem_contracts)
+  target_compile_definitions(test_msh_meta PRIVATE
+    FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+  )
+  add_test(NAME io.msh_meta COMMAND test_msh_meta)
 endif()
 
 if(FEM_WITH_DEALII)
