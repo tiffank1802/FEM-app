@@ -1,0 +1,35 @@
+import { Theme } from "../theme.slint";
+
+export component ToolButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    in property <bool> enabled: true;
+    callback activated();
+
+    height: 32px;
+    width: label-text.preferred-width + 24px;
+    border-radius: Theme.radius;
+    background: !enabled ? Theme.panel
+        : touch.has-hover ? (primary ? #6aa0ff : Theme.panel-alt)
+        : (primary ? Theme.accent : Theme.panel-alt);
+    border-width: 1px;
+    border-color: primary ? transparent : Theme.border;
+    opacity: enabled ? 1 : 0.5;
+
+    label-text := Text {
+        text: label;
+        color: primary ? white : Theme.text;
+        font-size: 13px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        clicked => {
+            if (enabled) {
+                activated();
+            }
+        }
+    }
+}

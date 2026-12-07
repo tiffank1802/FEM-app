@@ -1,0 +1,69 @@
+import { Theme } from "../theme.slint";
+
+export component Viewport inherits Rectangle {
+    in property <string> model-name: "plate.step";
+    in property <string> mesh-info: "no mesh loaded";
+
+    background: #0f1116;
+
+    Rectangle {
+        x: 24px;
+        y: 24px;
+        width: parent.width - 48px;
+        height: parent.height - 48px;
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: Theme.border;
+
+        // Stylised plate.
+        Rectangle {
+            x: parent.width * 0.2;
+            y: parent.height * 0.3;
+            width: parent.width * 0.6;
+            height: parent.height * 0.4;
+            border-radius: 4px;
+            background: #1d2635;
+            border-width: 2px;
+            border-color: Theme.accent;
+            opacity: 0.9;
+        }
+
+        // Hole.
+        Rectangle {
+            x: parent.width * 0.45;
+            y: parent.height * 0.43;
+            width: parent.width * 0.1;
+            height: parent.height * 0.14;
+            border-radius: 999px;
+            background: #0f1116;
+            border-width: 2px;
+            border-color: Theme.accent;
+        }
+
+        // Axis triad.
+        HorizontalLayout {
+            x: 12px;
+            y: parent.height - 20px;
+            spacing: 4px;
+            Rectangle { width: 18px; height: 2px; background: #ff5c7a; }
+            Rectangle { width: 18px; height: 2px; background: #3ecf8e; }
+            Rectangle { width: 18px; height: 2px; background: #4f8cff; }
+        }
+    }
+
+    Text {
+        x: 24px;
+        y: 8px;
+        text: model-name;
+        color: Theme.text-muted;
+        font-size: 11px;
+    }
+
+    Text {
+        x: 24px;
+        y: parent.height - 44px;
+        text: mesh-info;
+        color: Theme.text-muted;
+        font-size: 10px;
+    }
+}

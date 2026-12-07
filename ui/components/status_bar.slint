@@ -1,0 +1,40 @@
+import { Theme } from "../theme.slint";
+
+export component StatusBar inherits Rectangle {
+    in property <string> message: "Ready";
+    in property <string> backend: "deal.II · local";
+    in property <bool> busy: false;
+
+    height: 30px;
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+
+        Text {
+            text: "●";
+            color: busy ? Theme.warning : Theme.success;
+            font-size: 10px;
+            vertical-alignment: center;
+        }
+        Text {
+            text: message;
+            color: Theme.text-muted;
+            font-size: 11px;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        Text {
+            text: backend;
+            color: Theme.text-muted;
+            font-size: 11px;
+            vertical-alignment: center;
+        }
+    }
+}

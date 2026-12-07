@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Configure
-        run: cmake -S . -B build -DFEM_WITH_DEALII=OFF -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S . -B build -DFEM_WITH_DEALII=OFF -DFEM_BUILD_UI=OFF -DCMAKE_BUILD_TYPE=Release
       - name: Build
         run: cmake --build build --parallel
       - name: Test
@@ -29,8 +29,24 @@ jobs:
       - name: Install tools
         run: apt-get update && apt-get install -y --no-install-recommends gmsh ninja-build git
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DFEM_REQUIRE_DEALII=ON -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S . -B build -G Ninja -DFEM_REQUIRE_DEALII=ON -DFEM_BUILD_UI=OFF -DCMAKE_BUILD_TYPE=Release
       - name: Build
         run: cmake --build build --parallel
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  ui:
+    # Enable with a repository variable FEM_UI_CI=true once the macOS
+    # Slint package is validated in CI.
+    if: vars.FEM_UI_CI == 'true'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Slint
+        run: brew install slint-cpp slint-compiler
+      - name: Configure
+        run: cmake -S . -B build -DFEM_WITH_DEALII=OFF -DCMAKE_BUILD_TYPE=Release
+      - name: Build UI
+        run: cmake --build build --target fem_ui --parallel
       - name: Test
         run: ctest --test-dir build --output-on-failure
