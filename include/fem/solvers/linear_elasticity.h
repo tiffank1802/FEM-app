@@ -20,8 +20,10 @@ namespace fem {
 ///   steel (`E=210000`, `nu=0.3`); unknown keys and values outside
 ///   `E > 0`, `-1 < nu < 0.5` are rejected.
 /// - `boundary_conditions`: keys are boundary names reported by `MeshMeta`
-///   (see `MeshReader`), values are `fixed` (zero displacement) or
-///   `traction=<value>` (uniform traction in MPa along the outward normal).
+///   (see `MeshReader`), values are `fixed` (zero displacement), `fixed-x`,
+///   `fixed-y` or `fixed-z` (zero displacement in one component, e.g. a
+///   symmetry plane) or `traction=<value>` (uniform traction in MPa along the
+///   outward normal; a negative value is a pressure).
 /// - `solver_parameters`: optional `degree` (default 1), `output` (VTU path,
 ///   defaults to the mesh path with a `.vtu` extension), `max_iterations`
 ///   (default 1000) and `tolerance` (relative CG residual, default `1e-9`).
@@ -53,6 +55,9 @@ public:
   /// Residual norm reached by the last CG solve.
   double final_residual() const noexcept { return final_residual_; }
 
+  /// Strain energy `1/2 u^T K u` of the last run() (N*mm for mm/MPa input).
+  double strain_energy() const noexcept { return strain_energy_; }
+
   /// VTU file written by the last run().
   const std::string &output_path() const noexcept { return output_path_; }
 
@@ -65,6 +70,7 @@ private:
   unsigned int iterations_ = 0;
   double initial_residual_ = 0.0;
   double final_residual_ = 0.0;
+  double strain_energy_ = 0.0;
   std::atomic<bool> cancelled_{false};
 };
 

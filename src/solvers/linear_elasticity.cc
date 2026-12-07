@@ -8,6 +8,7 @@
 #include <deal.II/base/symmetric_tensor.h>
 #include <deal.II/dofs/dof_handler.h>
 #include <deal.II/dofs/dof_tools.h>
+#include <deal.II/fe/component_mask.h>
 #include <deal.II/fe/fe_q.h>
 #include <deal.II/fe/fe_simplex_p.h>
 #include <deal.II/fe/fe_system.h>
@@ -51,6 +52,7 @@ constexpr double default_youngs_modulus = 210000.0; // MPa
 constexpr double default_poisson_ratio = 0.3;
 constexpr const char *domain_material = "domain";
 constexpr std::string_view traction_prefix = "traction=";
+constexpr std::string_view fixed_prefix = "fixed";
 
 std::string trim(std::string text) {
   const auto not_space = [](const unsigned char character) {
@@ -153,13 +155,19 @@ ElasticMaterial parse_material(const Study &study) {
 
 /// Boundary conditions resolved from names to mesh boundary ids.
 struct BoundaryConditions {
-  /// Zero displacement on these boundaries.
-  std::set<dealii::types::boundary_id> fixed;
+  /// Zero displacement on these boundaries, restricted to the listed
+  /// components; an empty component list fixes all of them.
+  std::map<dealii::types::boundary_id, std::set<unsigned int>> fixed;
   /// Uniform traction in MPa along the outward normal on these boundaries.
   std::map<dealii::types::boundary_id, double> traction;
 };
 
-BoundaryConditions parse_boundary_conditions(const Study &study, const MeshMeta &meta) {
+/// Parses `fixed`, `fixed-<component>` and `traction=<value>` specifications.
+///
+/// @p dim is the mesh dimension; it validates component names so that
+/// `fixed-z` is rejected on a 2d mesh.
+BoundaryConditions parse_boundary_conditions(const Study &study, const MeshMeta &meta,
+                                             const unsigned int dim) {
   std::map<std::string, dealii::types::boundary_id> id_by_name;
   for (const auto &[id, name] : meta.boundary_names) {
     const auto boundary_id = static_cast<dealii::types::boundary_id>(id);
@@ -190,7 +198,33 @@ BoundaryConditions parse_boundary_conditions(const Study &study, const MeshMeta 
         throw std::runtime_error("boundary '" + name +
                                  "' has both fixed and traction conditions");
       }
-      conditions.fixed.insert(id);
+      conditions.fixed[id]; // empty component set: fix every component
+    } else if (spec.starts_with(fixed_prefix)) {
+      // fixed-x / fixed-y / fixed-z: zero displacement in one component, the
+      // usual symmetry condition on a plane normal to that component.
+      if (spec.size() != fixed_prefix.size() + 2 || spec[fixed_prefix.size()] != '-') {
+        throw std::runtime_error("boundary '" + name + "' has unsupported condition '" +
+                                 value +
+                                 "' (expected 'fixed', 'fixed-x', 'fixed-y', 'fixed-z' "
+                                 "or 'traction=<value>')");
+      }
+      const char component_name = spec.back();
+      if (component_name < 'x' || component_name > 'z') {
+        throw std::runtime_error("boundary '" + name + "' has unknown component '" +
+                                 std::string(1, component_name) +
+                                 "' (expected x, y or z)");
+      }
+      const unsigned int component = static_cast<unsigned int>(component_name - 'x');
+      if (component >= dim) {
+        throw std::runtime_error("boundary '" + name + "' fixes component '" +
+                                 std::string(1, component_name) + "' but the mesh is " +
+                                 std::to_string(dim) + "d");
+      }
+      if (conditions.traction.count(id) != 0) {
+        throw std::runtime_error("boundary '" + name +
+                                 "' has both fixed and traction conditions");
+      }
+      conditions.fixed[id].insert(component);
     } else if (spec.starts_with(traction_prefix)) {
       if (conditions.fixed.count(id) != 0) {
         throw std::runtime_error("boundary '" + name +
@@ -205,7 +239,9 @@ BoundaryConditions parse_boundary_conditions(const Study &study, const MeshMeta 
       conditions.traction[id] = magnitude;
     } else {
       throw std::runtime_error("boundary '" + name + "' has unsupported condition '" +
-                               value + "' (expected 'fixed' or 'traction=<value>')");
+                               value +
+                               "' (expected 'fixed', 'fixed-x', 'fixed-y', 'fixed-z' or "
+                               "'traction=<value>')");
     }
   }
   return conditions;
@@ -303,6 +339,7 @@ template <int dim> void LinearElasticity<dim>::run() {
   iterations_ = 0;
   initial_residual_ = 0.0;
   final_residual_ = 0.0;
+  strain_energy_ = 0.0;
   output_path_.clear();
   try {
     solve();
@@ -348,7 +385,7 @@ template <int dim> void LinearElasticity<dim>::solve() {
   const bool simplex = has_simplex;
 
   const ElasticMaterial material = parse_material(study_);
-  const BoundaryConditions boundary = parse_boundary_conditions(study_, meta);
+  const BoundaryConditions boundary = parse_boundary_conditions(study_, meta, dim);
 
   unsigned int degree = 1;
   if (const auto found = study_.solver_parameters.find("degree");
@@ -404,9 +441,18 @@ template <int dim> void LinearElasticity<dim>::solve() {
 
   dealii::AffineConstraints<double> constraints;
   const dealii::Functions::ZeroFunction<dim> zero_displacement(dim);
-  for (const auto id : boundary.fixed) {
+  for (const auto &[id, components] : boundary.fixed) {
+    // An empty component list selects every component (plain `fixed`).
+    dealii::ComponentMask mask;
+    if (!components.empty()) {
+      mask = dealii::ComponentMask(dim, false);
+      for (const unsigned int component : components) {
+        mask.set(component, true);
+      }
+    }
     dealii::VectorTools::interpolate_boundary_values(*mapping, dof_handler, id,
-                                                    zero_displacement, constraints);
+                                                    zero_displacement, constraints,
+                                                    mask);
   }
   constraints.close();
 
@@ -502,6 +548,13 @@ template <int dim> void LinearElasticity<dim>::solve() {
   constraints.distribute(solution);
   iterations_ = solver_control.last_step();
   final_residual_ = solver_control.last_value();
+
+  // Strain energy of the discrete solution: 1/2 u^T K u. The constrained
+  // matrix has identity rows for the (homogeneous) Dirichlet dofs, so this is
+  // the energy of the free dofs only.
+  dealii::Vector<double> matrix_times_solution(dof_handler.n_dofs());
+  system_matrix.vmult(matrix_times_solution, solution);
+  strain_energy_ = 0.5 * (solution * matrix_times_solution);
 
   // Output: displacement as a vector field plus the von Mises stress.
   std::vector<std::string> displacement_names(dim, "displacement");
