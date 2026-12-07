@@ -269,3 +269,31 @@ Granta, Minerva/Cloud/AI, Scade/medini) are not verified as FEM solvers. If
 integrated, they get interface contract tests (input/output schema, process
 lifecycle, provenance) and are labelled by their own integration status, not
 `prototype` FEM solver status.
+
+## 10. Verification harness
+
+The harness lives in the repository and runs under CTest:
+
+| Piece | Purpose |
+|---|---|
+| `scripts/compare_csv.py` | Compare a golden CSV with a produced CSV using `|a-b| <= atol + rtol*|b|`; prints a per-row diff table and exits nonzero on mismatch |
+| `scripts/convergence_table.py` | Compute the observed order `p = log(e_prev/e)/log(h_prev/h)` and optionally check it against an expected order |
+| `tests/reference/` | Small golden CSV fixtures used by the harness self-tests |
+
+CTest labels:
+
+- `contracts`: pure C++/Python contract and harness tests.
+- `ui`: Slint UI service tests.
+- module labels (`structural`, `thermal`, ...) are added when the corresponding
+  solver tests land.
+
+Run only the contract layer:
+
+```sh
+ctest --test-dir build --output-on-failure -L contracts
+```
+
+The harness is self-tested: one CTest case must pass the comparison, one must
+detect a deliberate mismatch (`WILL_FAIL`), and one must recover a known
+convergence order.
+

@@ -49,6 +49,54 @@ if(BUILD_TESTING)
     FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
   )
   add_test(NAME io.mesh_meta_json COMMAND test_mesh_meta_json)
+
+  set_tests_properties(
+    contracts.mesh_meta
+    modules.catalog
+    backends.registry
+    io.msh_meta
+    io.mesh_meta_json
+    PROPERTIES LABELS "contracts"
+  )
+
+  find_package(Python3 COMPONENTS Interpreter)
+  if(Python3_Interpreter_FOUND)
+    add_test(
+      NAME verification.compare_csv_pass
+      COMMAND Python3::Interpreter
+              ${CMAKE_CURRENT_SOURCE_DIR}/scripts/compare_csv.py
+              ${CMAKE_CURRENT_SOURCE_DIR}/tests/reference/probe_result.csv
+              ${CMAKE_CURRENT_SOURCE_DIR}/tests/reference/probe_result.csv
+              --atol 1e-12 --rtol 1e-9
+    )
+
+    add_test(
+      NAME verification.compare_csv_detects_mismatch
+      COMMAND Python3::Interpreter
+              ${CMAKE_CURRENT_SOURCE_DIR}/scripts/compare_csv.py
+              ${CMAKE_CURRENT_SOURCE_DIR}/tests/reference/probe_result.csv
+              ${CMAKE_CURRENT_SOURCE_DIR}/tests/reference/probe_result_mismatch.csv
+              --atol 1e-12 --rtol 1e-9
+    )
+    set_tests_properties(verification.compare_csv_detects_mismatch
+      PROPERTIES WILL_FAIL TRUE
+    )
+
+    add_test(
+      NAME verification.convergence_order
+      COMMAND Python3::Interpreter
+              ${CMAKE_CURRENT_SOURCE_DIR}/scripts/convergence_table.py
+              ${CMAKE_CURRENT_SOURCE_DIR}/tests/reference/convergence.csv
+              --expect 2.0 --tol 1e-6
+    )
+
+    set_tests_properties(
+      verification.compare_csv_pass
+      verification.compare_csv_detects_mismatch
+      verification.convergence_order
+      PROPERTIES LABELS "contracts"
+    )
+  endif()
 endif()
 
 if(FEM_WITH_DEALII)

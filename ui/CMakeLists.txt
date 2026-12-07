@@ -56,6 +56,7 @@ if(BUILD_TESTING)
   add_executable(test_stub_fem_service test_stub_fem_service.cc)
   target_link_libraries(test_stub_fem_service PRIVATE fem_ui_service fem_modules)
   add_test(NAME ui.stub_fem_service COMMAND test_stub_fem_service)
+  set_tests_properties(ui.stub_fem_service PROPERTIES LABELS "ui")
 endif()
 
 if(WIN32)
