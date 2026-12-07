@@ -1,0 +1,107 @@
+import { Theme } from "theme.slint";
+import { ToolButton } from "components/tool_button.slint";
+import { Sidebar, WorkflowStep } from "components/sidebar.slint";
+import { Viewport } from "components/viewport.slint";
+import { PropertiesPanel } from "components/properties_panel.slint";
+import { StatusBar } from "components/status_bar.slint";
+
+export component MainWindow inherits Window {
+    title: "FEM Studio";
+    width: 1280px;
+    height: 800px;
+    background: Theme.bg;
+
+    in-out property <int> current-step: 0;
+    in-out property <string> status: "Ready";
+    in-out property <bool> busy: false;
+
+    callback open-step();
+    callback run-solver();
+    callback export-mesh();
+
+    property <[WorkflowStep]> steps: [
+        { title: "Geometry", subtitle: "CAD · STEP" },
+        { title: "Mesh", subtitle: "Gmsh · MSH 2.2" },
+        { title: "Materials", subtitle: "Elasticity" },
+        { title: "Boundary conditions", subtitle: "Fixed · Load" },
+        { title: "Solver", subtitle: "deal.II" },
+        { title: "Results", subtitle: "VTU · Stress" },
+    ];
+
+    VerticalLayout {
+        Rectangle {
+            height: 52px;
+            background: Theme.panel;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            HorizontalLayout {
+                padding: 10px;
+                spacing: 8px;
+
+                Text {
+                    text: "FEM Studio";
+                    color: Theme.text;
+                    font-size: 16px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: "plate";
+                    color: Theme.text-muted;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+                ToolButton {
+                    label: "Open STEP";
+                    activated => {
+                        open-step();
+                    }
+                }
+                ToolButton {
+                    label: "Mesh";
+                    activated => {
+                        export-mesh();
+                    }
+                }
+                ToolButton {
+                    label: "Run";
+                    primary: true;
+                    activated => {
+                        run-solver();
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            Sidebar {
+                vertical-stretch: 1;
+                steps: steps;
+                current-index: current-step;
+                selected(index) => {
+                    current-step = index;
+                }
+            }
+
+            Viewport {
+                horizontal-stretch: 1;
+                vertical-stretch: 1;
+                mesh-info: busy ? "solver running" : "no mesh loaded";
+            }
+
+            PropertiesPanel {
+                vertical-stretch: 1;
+                step: current-step;
+            }
+        }
+
+        StatusBar {
+            message: status;
+            busy: busy;
+        }
+    }
+}

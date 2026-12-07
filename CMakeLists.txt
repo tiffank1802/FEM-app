@@ -50,3 +50,8 @@ if(FEM_WITH_DEALII)
     )
   endif()
 endif()
+
+option(FEM_BUILD_UI "Build the Slint desktop UI" ON)
+if(FEM_BUILD_UI)
+  add_subdirectory(ui)
+endif()
