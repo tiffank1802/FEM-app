@@ -24,6 +24,9 @@ target_link_libraries(fem_backends PUBLIC fem_contracts fem_modules)
 add_library(fem_study src/study/study_json.cc)
 target_link_libraries(fem_study PUBLIC fem_contracts fem_modules)
 
+add_library(fem_materials src/materials/material_card.cc)
+target_link_libraries(fem_materials PUBLIC fem_contracts)
+
 include(CTest)
 
 if(BUILD_TESTING)
@@ -53,12 +56,17 @@ if(BUILD_TESTING)
   )
   add_test(NAME io.mesh_meta_json COMMAND test_mesh_meta_json)
 
+  add_executable(test_material_card tests/test_material_card.cc)
+  target_link_libraries(test_material_card PRIVATE fem_materials)
+  add_test(NAME contracts.material_card COMMAND test_material_card)
+
   set_tests_properties(
     contracts.mesh_meta
     modules.catalog
     backends.registry
     io.msh_meta
     io.mesh_meta_json
+    contracts.material_card
     PROPERTIES LABELS "contracts"
   )
 
