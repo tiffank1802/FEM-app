@@ -129,6 +129,17 @@ if(FEM_WITH_DEALII)
       )
       deal_ii_setup_target(test_mesh_reader)
       add_test(NAME io.mesh_reader COMMAND test_mesh_reader)
+
+      add_executable(test_linear_elasticity tests/test_linear_elasticity.cc)
+      target_link_libraries(test_linear_elasticity PRIVATE fem_solvers)
+      target_compile_definitions(test_linear_elasticity PRIVATE
+        FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+      )
+      deal_ii_setup_target(test_linear_elasticity)
+      add_test(NAME solvers.linear_elasticity COMMAND test_linear_elasticity)
+      set_tests_properties(solvers.linear_elasticity
+        PROPERTIES LABELS "structural" TIMEOUT 600
+      )
     endif()
   elseif(FEM_REQUIRE_DEALII)
     message(FATAL_ERROR
