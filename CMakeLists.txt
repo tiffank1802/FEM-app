@@ -28,6 +28,13 @@ if(BUILD_TESTING)
     FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
   )
   add_test(NAME io.msh_meta COMMAND test_msh_meta)
+
+  add_executable(test_mesh_meta_json tests/test_mesh_meta_json.cc)
+  target_link_libraries(test_mesh_meta_json PRIVATE fem_contracts)
+  target_compile_definitions(test_mesh_meta_json PRIVATE
+    FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+  )
+  add_test(NAME io.mesh_meta_json COMMAND test_mesh_meta_json)
 endif()
 
 if(FEM_WITH_DEALII)
