@@ -171,6 +171,17 @@ if(FEM_WITH_DEALII)
       set_tests_properties(ui.local_fem_service
         PROPERTIES LABELS "ui" TIMEOUT 600
       )
+
+      add_executable(test_heat_transfer tests/test_heat_transfer.cc)
+      target_link_libraries(test_heat_transfer fem_solvers)
+      target_compile_definitions(test_heat_transfer PRIVATE
+        FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+      )
+      deal_ii_setup_target(test_heat_transfer)
+      add_test(NAME solvers.heat_transfer COMMAND test_heat_transfer)
+      set_tests_properties(solvers.heat_transfer
+        PROPERTIES LABELS "thermal" TIMEOUT 600
+      )
     endif()
   elseif(FEM_REQUIRE_DEALII)
     message(FATAL_ERROR

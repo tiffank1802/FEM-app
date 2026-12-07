@@ -5,7 +5,8 @@ target_link_libraries(fem_io fem_contracts)
 deal_ii_setup_target(fem_io)
 
 add_library(fem_solvers
+  solvers/heat_transfer.cc
   solvers/linear_elasticity.cc
 )
-target_link_libraries(fem_solvers fem_contracts fem_modules fem_io)
+target_link_libraries(fem_solvers fem_contracts fem_modules fem_io fem_materials)
 deal_ii_setup_target(fem_solvers)
