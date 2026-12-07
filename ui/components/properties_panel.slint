@@ -41,12 +41,17 @@ export component PropertiesPanel inherits Rectangle {
             font-size: 10px;
         }
 
+        // The CAD source and its actions live in the CAD panel above the
+        // viewport; the properties panel only summarises the import.
         if step == 0: VerticalLayout {
             spacing: 4px;
-            Text { text: "Source"; color: Theme.text-muted; font-size: 11px; }
-            Text { text: "fixtures/cad/plate.step"; color: Theme.text; font-size: 12px; }
-            Text { text: "100 × 60 × 10 mm · 1 body"; color: Theme.text-muted; font-size: 11px; }
-            Text { text: "CAD: SolidCraft → STEP AP242"; color: Theme.text-muted; font-size: 11px; }
+            Text { text: "Geometry comes from the CAD panel."; color: Theme.text; font-size: 12px; }
+            Text {
+                text: "Open the STEP file or edit the model in SolidCraft, then continue with Mesh.";
+                color: Theme.text-muted;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
         }
 
         if step == 1: VerticalLayout {

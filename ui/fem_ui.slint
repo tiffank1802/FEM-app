@@ -1,10 +1,11 @@
 import { Theme } from "theme.slint";
 import { ToolButton } from "components/tool_button.slint";
 import { Sidebar, WorkflowStep } from "components/sidebar.slint";
+import { ModuleToolbox, ModuleEntry } from "components/module_toolbox.slint";
+import { CadPanel } from "components/cad_panel.slint";
 import { Viewport } from "components/viewport.slint";
 import { PropertiesPanel } from "components/properties_panel.slint";
 import { StatusBar } from "components/status_bar.slint";
-import { ComboBox } from "std-widgets.slint";
 
 export component MainWindow inherits Window {
     title: "FEM Studio";
@@ -15,7 +16,8 @@ export component MainWindow inherits Window {
     in-out property <int> current-step: 0;
     in-out property <string> status: "Ready";
     in-out property <bool> busy: false;
-    in-out property <[string]> module-names;
+    in-out property <[ModuleEntry]> module-entries;
+    in-out property <string> active-module: "";
     in-out property <string> module-status: "prototype";
     in-out property <[WorkflowStep]> steps;
 
@@ -23,6 +25,7 @@ export component MainWindow inherits Window {
     callback run-solver();
     callback export-mesh();
     callback module-selected(string);
+    callback edit-in-solidcraft();
 
     VerticalLayout {
         Rectangle {
@@ -48,12 +51,12 @@ export component MainWindow inherits Window {
                     font-size: 12px;
                     vertical-alignment: center;
                 }
-                ComboBox {
-                    width: 200px;
-                    model: module-names;
-                    selected(value) => {
-                        module-selected(value);
-                    }
+                Text {
+                    text: active-module;
+                    color: Theme.text;
+                    font-size: 13px;
+                    font-weight: 600;
+                    vertical-alignment: center;
                 }
                 Text {
                     text: module-status;
@@ -87,19 +90,48 @@ export component MainWindow inherits Window {
         }
 
         HorizontalLayout {
-            Sidebar {
-                vertical-stretch: 1;
-                steps: steps;
-                current-index: current-step;
-                selected(index) => {
-                    current-step = index;
+            // Left rail: pick a module, then walk its workflow.
+            Rectangle {
+                width: 260px;
+
+                VerticalLayout {
+                    ModuleToolbox {
+                        height: 280px;
+                        modules: module-entries;
+                        current-module: active-module;
+                        module-selected(name) => {
+                            root.module-selected(name);
+                        }
+                    }
+
+                    Sidebar {
+                        vertical-stretch: 1;
+                        steps: steps;
+                        current-index: current-step;
+                        selected(index) => {
+                            current-step = index;
+                        }
+                    }
                 }
             }
 
-            Viewport {
+            VerticalLayout {
                 horizontal-stretch: 1;
                 vertical-stretch: 1;
-                mesh-info: busy ? "solver running" : "no mesh loaded";
+
+                if current-step == 0: CadPanel {
+                    open-step => {
+                        root.open-step();
+                    }
+                    edit-in-solidcraft => {
+                        root.edit-in-solidcraft();
+                    }
+                }
+
+                Viewport {
+                    vertical-stretch: 1;
+                    mesh-info: busy ? "solver running" : "no mesh loaded";
+                }
             }
 
             PropertiesPanel {

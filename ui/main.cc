@@ -11,14 +11,16 @@
 
 namespace {
 
-std::shared_ptr<slint::VectorModel<slint::SharedString>>
-module_names_model(const std::vector<fem::ModuleInfo> &modules) {
-  std::vector<slint::SharedString> names;
-  names.reserve(modules.size());
+std::shared_ptr<slint::VectorModel<ModuleEntry>>
+module_entries_model(const std::vector<fem::ModuleInfo> &modules) {
+  std::vector<ModuleEntry> entries;
+  entries.reserve(modules.size());
   for (const auto &module : modules) {
-    names.emplace_back(module.name);
+    entries.push_back({slint::SharedString(module.name),
+                       slint::SharedString(module.category),
+                       slint::SharedString(fem::to_string(module.status))});
   }
-  return std::make_shared<slint::VectorModel<slint::SharedString>>(names);
+  return std::make_shared<slint::VectorModel<ModuleEntry>>(entries);
 }
 
 std::shared_ptr<slint::VectorModel<WorkflowStep>> steps_model(const fem::ModuleInfo &module) {
@@ -42,12 +44,13 @@ int main() {
   const std::string step_path = "fixtures/cad/plate.step";
   const auto &modules = fem::module_catalog();
 
-  window->set_module_names(module_names_model(modules));
+  window->set_module_entries(module_entries_model(modules));
 
   const auto activate_module = [&](std::size_t index) {
     const auto &module = modules.at(index);
     window->set_steps(steps_model(module));
     window->set_current_step(0);
+    window->set_active_module(slint::SharedString(module.name));
     window->set_module_status(slint::SharedString(fem::to_string(module.status)));
     fem->select_module(fem::to_string(module.id));
     window->set_status(slint::SharedString(fem->status()));
@@ -69,6 +72,14 @@ int main() {
     fem->open_step(step_path);
     window->set_status(slint::SharedString(fem->status()));
     std::cout << "open-step: " << fem->status() << '\n';
+  });
+
+  // Launching the CAD editor is a desktop integration, not a solver call, so
+  // it stays a stub instead of widening FemService.
+  window->on_edit_in_solidcraft([window]() {
+    const std::string message = "Stub: SolidCraft integration is not wired yet";
+    window->set_status(slint::SharedString(message));
+    std::cout << "edit-in-solidcraft: " << message << '\n';
   });
 
   window->on_export_mesh([window, fem]() {

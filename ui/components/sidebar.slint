@@ -10,14 +10,14 @@ export component Sidebar inherits Rectangle {
     in-out property <int> current-index: 0;
     callback selected(int);
 
-    width: 240px;
+    width: 100%;
     background: Theme.panel;
     border-width: 1px;
     border-color: Theme.border;
 
     VerticalLayout {
         padding: 12px;
-        spacing: 6px;
+        spacing: 5px;
 
         Text {
             text: "WORKFLOW";
@@ -27,7 +27,7 @@ export component Sidebar inherits Rectangle {
         }
 
         for step[i] in steps: Rectangle {
-            height: 56px;
+            height: 52px;
             border-radius: Theme.radius;
             background: i == current-index ? Theme.accent-soft
                 : touch.has-hover ? Theme.panel-alt
