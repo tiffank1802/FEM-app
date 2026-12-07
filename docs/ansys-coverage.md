@@ -131,7 +131,7 @@ Slint UI (desktop / web)
   +-- CAD adapter      SolidCraft -> STEP AP242
   +-- Meshing adapter  Gmsh -> MSH 2.2 (+ physical groups)
   +-- Material store   property cards
-  +-- Solver backends  deal.II (one implementation per module)
+  +-- Solver backends  deal.II + specialised engines (one process per backend)
   +-- Post-processing  VTK / ParaView
   +-- Job manager      local worker thread, MPI, or remote HTTP
 ```
@@ -181,3 +181,107 @@ deal.II is not embedded in the browser.
   required.
 - **Validation**: reproducing industrial ANSYS results needs material data,
   solver defaults and benchmark discipline.
+
+## 10. Backend alternatives
+
+No single engine covers the ANSYS portfolio. The workbench should keep each
+solver behind the `SolverBackend` contract and run it as a separate process, so
+engines written in different languages with different licences can coexist.
+
+### 10.1 Candidate engines
+
+| Engine | Language | Licence (check current) | Strengths | Parallel model |
+|---|---|---|---|---|
+| deal.II | C++ | LGPL-2.1+ / Apache-2.0 | hp-FEM, multiphysics, matrix-free, CAD manifolds | MPI, threads, GPU via Kokkos |
+| Kratos Multiphysics | C++ / Python | BSD | Structural, CFD, DEM, multiphysics, optimization | MPI, OpenMP |
+| MOOSE | C++ | LGPL-2.1 | Multiphysics framework, solid mechanics, heat, Navier-Stokes, EM | MPI |
+| Code_Aster | C++/Fortran/Python | GPL | Structural, thermal, contact, fatigue, acoustics | MPI |
+| CalculiX | C/Fortran | GPL | Abaqus-like structural, thermal, contact | MPI (partial) |
+| OpenFOAM | C++ | GPL-3.0 | CFD, turbulence, multiphase, combustion, CHT | MPI |
+| SU2 | C++ | LGPL-2.1 | Compressible CFD, adjoint optimization | MPI, GPU |
+| NGSolve | C++ / Python | LGPL-2.1 | High-order FEM, Maxwell, CFD | MPI, GPU |
+| MFEM | C++ | BSD-3 | High-order FEM, EM, scalable solvers | MPI, GPU |
+| Elmer | Fortran/C++ | GPL | Multiphysics: EM, thermal, structural, flow | MPI |
+| GetDP | C++ | GPL | EM, thermal, coupled problems with Gmsh | MPI (partial) |
+| preCICE | C++ | LGPL-2.1 | Co-simulation coupling between solvers | MPI |
+| OpenRadioss | Fortran/C | Open source | Explicit impact / crash | MPI |
+| Kratos DEM / YADE / LIGGGHTS | C++ | BSD / GPL / GPL | DEM and particle contact | MPI, OpenMP |
+| Project Chrono | C++ | BSD-3 | Multibody dynamics | MPI (partial) |
+| Cantera | C++ / Python | BSD-3 | Chemistry and thermodynamics | Shared memory |
+| Meep / openEMS | C++ / Python | GPL | FDTD optics / EM | MPI, OpenMP |
+| OpenModelica | Modelica | OSMC-PL | System simulation | Single process |
+| Dakota / PETSc TAO / ROL | C++ | LGPL / BSD | Optimization, UQ | MPI |
+| ParaView / Catalyst | C++ | BSD-3 | Post-processing and in-situ | MPI |
+| Gmsh / SALOME / Cubit | C++ | GPL / LGPL / commercial | Meshing | Shared memory / MPI |
+
+Licences must be re-checked before distribution. GPL engines should stay
+separate processes.
+
+### 10.2 Recommended engine per ANSYS family
+
+| ANSYS family | Keep deal.II? | Recommended alternative | Reason |
+|---|---|---|---|
+| Mechanical static/modal/thermal | Yes | deal.II first | Strong core, already prototyped |
+| Mechanical nonlinear/contact/plasticity | Later | Code_Aster, Kratos or MOOSE | Mature structural models |
+| LS-DYNA / Autodyn | No | OpenRadioss or Kratos explicit | Explicit impact and contact |
+| Motion / RBD | No | Project Chrono | Multibody dynamics |
+| Sherlock | No | Custom fatigue + material data | Reliability workflow, not core FEM |
+| Fluent / CFX | Limited | OpenFOAM (primary), SU2 (compressible) | Mature CFD, turbulence, multiphase |
+| Rocky | No | Kratos DEM, YADE, LIGGGHTS | DEM and coupling |
+| Polyflow | No | OpenFOAM viscoelastic or Kratos | Viscoelastic constitutive laws |
+| Forte / Chemkin | No | OpenFOAM + Cantera | Combustion and chemistry |
+| Icepak | Partial | OpenFOAM CHT or Elmer | Conjugate heat transfer |
+| HFSS / SIwave | Partial | NGSolve or MFEM | High-frequency EM, ports |
+| Maxwell / Q3D | Partial | Elmer, GetDP or NGSolve | Low-frequency EM |
+| Motor-CAD | No | Elmer/NGSolve + preCICE + thermal | Coupled motor design |
+| Acoustics | Yes | deal.II | Helmholtz, PML, elastic waves |
+| Speos / Zemax | No | Embree / OptiX ray tracer | Not FEM |
+| Lumerical FDTD | No | Meep or openEMS | FDTD |
+| Twin Builder | No | OpenModelica | System simulation |
+| System Coupling | Partial | preCICE | Co-simulation |
+| optiSLang | Partial | Dakota, PETSc TAO, ROL | Optimization and UQ |
+| Granta | No | Material database service | Data |
+
+### 10.3 Recommended starting stack
+
+For a first open-source ANSYS-like workbench:
+
+- Geometry: SolidCraft + Gmsh (already in place).
+- Core FEM: deal.II (structural, modal, thermal, acoustics).
+- Multiphysics / DEM: Kratos Multiphysics.
+- CFD: OpenFOAM, with SU2 for compressible and adjoint work.
+- EM: NGSolve, with Elmer for EM-thermal.
+- Advanced structural: Code_Aster as a validation and fallback backend.
+- Coupling: preCICE.
+- Optimization/UQ: Dakota + PETSc TAO.
+- Post-processing: ParaView/Catalyst.
+
+This is a polyglot stack. Containers per backend are mandatory.
+
+### 10.4 Parallel implementation
+
+Computational parallelism:
+
+- Every backend runs as its own MPI job; the UI never blocks.
+- Inside a backend, use MPI from the start, with a serial smoke mode for tests.
+- Use PETSc/Trilinos/hypre for linear algebra where the engine allows it.
+- GPU backends (MFEM, NGSolve, SU2, deal.II/Kokkos) are opt-in.
+
+Development parallelism:
+
+- One worktree per backend adapter, with disjoint files.
+- Shared contracts: `SolverBackend`, `Study`, mesh metadata, result schema.
+- One container per backend to pin dependencies.
+- CI matrix: serial smoke plus 2/4-rank MPI for each adapter.
+- Integration branch for adapters; `main` stays green.
+
+Job orchestration:
+
+```
+Slint UI -> Study manager -> Job manager -> MPI launcher -> backend process
+                                              |
+                                              +-> result files (VTK/Exodus/HDF5)
+                                              +-> progress/status
+```
+
+preCICE handles tightly coupled runs; file exchange handles loose coupling.
