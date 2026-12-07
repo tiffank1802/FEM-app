@@ -3,6 +3,7 @@ import { CheckBox, LineEdit } from "std-widgets.slint";
 
 export component PropertiesPanel inherits Rectangle {
     in property <int> step: 0;
+    in property <string> module-status: "prototype";
 
     in-out property <string> mesh-size: "5.0";
     in-out property <string> polynomial-degree: "2";
@@ -34,11 +35,18 @@ export component PropertiesPanel inherits Rectangle {
             font-weight: 700;
         }
 
+        Text {
+            text: "Module status: " + module-status;
+            color: Theme.text-muted;
+            font-size: 10px;
+        }
+
         if step == 0: VerticalLayout {
             spacing: 4px;
             Text { text: "Source"; color: Theme.text-muted; font-size: 11px; }
             Text { text: "fixtures/cad/plate.step"; color: Theme.text; font-size: 12px; }
             Text { text: "100 × 60 × 10 mm · 1 body"; color: Theme.text-muted; font-size: 11px; }
+            Text { text: "CAD: SolidCraft → STEP AP242"; color: Theme.text-muted; font-size: 11px; }
         }
 
         if step == 1: VerticalLayout {

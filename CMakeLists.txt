@@ -15,12 +15,19 @@ target_include_directories(fem_contracts INTERFACE
 )
 target_compile_features(fem_contracts INTERFACE cxx_std_20)
 
+add_library(fem_modules src/modules/module_catalog.cc)
+target_link_libraries(fem_modules PUBLIC fem_contracts)
+
 include(CTest)
 
 if(BUILD_TESTING)
   add_executable(test_mesh_meta tests/test_mesh_meta.cc)
   target_link_libraries(test_mesh_meta PRIVATE fem_contracts)
   add_test(NAME contracts.mesh_meta COMMAND test_mesh_meta)
+
+  add_executable(test_module_catalog tests/test_module_catalog.cc)
+  target_link_libraries(test_module_catalog PRIVATE fem_modules)
+  add_test(NAME modules.catalog COMMAND test_module_catalog)
 
   add_executable(test_msh_meta tests/test_msh_meta.cc)
   target_link_libraries(test_msh_meta PRIVATE fem_contracts)

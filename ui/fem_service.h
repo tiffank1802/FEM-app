@@ -18,6 +18,9 @@ public:
   /// Load a STEP file as the current geometry.
   virtual void open_step(const std::string &path) = 0;
 
+  /// Select the active simulation module (see fem/modules/module_catalog.h).
+  virtual void select_module(const std::string &module_id) = 0;
+
   /// Mesh the current geometry with the configured target size.
   virtual void generate_mesh() = 0;
 

@@ -27,7 +27,7 @@ ui/
 Slint is installed with Homebrew on macOS:
 
 ```sh
-brew install slint-cpp
+brew install slint-cpp slint-compiler
 ```
 
 Then:
@@ -55,8 +55,9 @@ up to 1.19 apply and the compiler stops asking which edition to use.
 ## Backend
 
 `main.cc` talks to the abstract `FemService` (`ui/fem_service.h`):
-`open_step()`, `generate_mesh()`, `run_solver()` and `status()`. The interface
-has no deal.II dependency, which keeps the UI buildable without the solver.
+`open_step()`, `select_module()`, `generate_mesh()`, `run_solver()` and
+`status()`. The interface has no deal.II dependency, which keeps the UI
+buildable without the solver.
 
 Today it is backed by `StubFemService`, which only updates the status bar; the
 Open STEP, Mesh and Run buttons therefore report what they would do. A
@@ -64,6 +65,18 @@ deal.II-backed `LocalFemService` replaces the stub once the solver worktree
 lands. Calls are synchronous, so the service must return quickly; the real
 solver moves to a worker thread and reports progress, as described in
 `docs/adr/0004-slint-ui.md`.
+
+## Modules
+
+The module selector is populated from `fem::module_catalog()`
+(`include/fem/modules/module_catalog.h`): static structural, modal, thermal,
+CFD, electromagnetics, acoustics, multiphysics and optimization. Selecting a
+module replaces the workflow steps in the sidebar and updates the module
+status in the properties panel. Only static structural is a prototype; the
+others are planned.
+
+The coverage study is `docs/ansys-coverage.md`; the scope decision is
+`docs/adr/0006-modular-workbench.md`.
 
 ## Platform strategy
 

@@ -4,6 +4,7 @@ import { Sidebar, WorkflowStep } from "components/sidebar.slint";
 import { Viewport } from "components/viewport.slint";
 import { PropertiesPanel } from "components/properties_panel.slint";
 import { StatusBar } from "components/status_bar.slint";
+import { ComboBox } from "std-widgets.slint";
 
 export component MainWindow inherits Window {
     title: "FEM Studio";
@@ -14,19 +15,14 @@ export component MainWindow inherits Window {
     in-out property <int> current-step: 0;
     in-out property <string> status: "Ready";
     in-out property <bool> busy: false;
+    in-out property <[string]> module-names;
+    in-out property <string> module-status: "prototype";
+    in-out property <[WorkflowStep]> steps;
 
     callback open-step();
     callback run-solver();
     callback export-mesh();
-
-    property <[WorkflowStep]> steps: [
-        { title: "Geometry", subtitle: "CAD · STEP" },
-        { title: "Mesh", subtitle: "Gmsh · MSH 2.2" },
-        { title: "Materials", subtitle: "Elasticity" },
-        { title: "Boundary conditions", subtitle: "Fixed · Load" },
-        { title: "Solver", subtitle: "deal.II" },
-        { title: "Results", subtitle: "VTU · Stress" },
-    ];
+    callback module-selected(string);
 
     VerticalLayout {
         Rectangle {
@@ -50,6 +46,19 @@ export component MainWindow inherits Window {
                     text: "plate";
                     color: Theme.text-muted;
                     font-size: 12px;
+                    vertical-alignment: center;
+                }
+                ComboBox {
+                    width: 200px;
+                    model: module-names;
+                    selected(value) => {
+                        module-selected(value);
+                    }
+                }
+                Text {
+                    text: module-status;
+                    color: Theme.text-muted;
+                    font-size: 11px;
                     vertical-alignment: center;
                 }
                 Rectangle {
@@ -96,6 +105,7 @@ export component MainWindow inherits Window {
             PropertiesPanel {
                 vertical-stretch: 1;
                 step: current-step;
+                module-status: module-status;
             }
         }
 
