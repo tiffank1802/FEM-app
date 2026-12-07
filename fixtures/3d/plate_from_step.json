@@ -1,0 +1,15 @@
+{
+  "source": "3d/plate_from_step.msh",
+  "unit": "mm",
+  "boundary_names": {
+    "1": "bottom",
+    "2": "top",
+    "3": "x_min",
+    "4": "x_max",
+    "5": "y_min",
+    "6": "y_max"
+  },
+  "material_names": {
+    "1": "domain"
+  }
+}

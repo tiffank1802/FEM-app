@@ -1,0 +1,29 @@
+{
+  "commands": [
+    {
+      "command": "sketch.create",
+      "params": {
+        "plane": "XY"
+      }
+    },
+    {
+      "command": "sketch.rectangle.two_point",
+      "params": {
+        "p0": [0, 0],
+        "p1": [100, 60]
+      }
+    },
+    {
+      "command": "solid.extrude",
+      "params": {
+        "distance": 10
+      }
+    },
+    {
+      "command": "file.export",
+      "params": {
+        "path": "../../fixtures/cad/plate.step"
+      }
+    }
+  ]
+}
