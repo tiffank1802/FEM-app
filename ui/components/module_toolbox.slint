@@ -1,0 +1,114 @@
+import { Theme } from "../theme.slint";
+import { ScrollView } from "std-widgets.slint";
+
+/// One catalogue entry as rendered by the toolbox.
+///
+/// `status` is the label produced by `fem::to_string(ModuleStatus)`:
+/// "prototype" or "planned".
+export struct ModuleEntry {
+    name: string,
+    category: string,
+    status: string,
+}
+
+/// Compact vertical module navigator.
+///
+/// Entries arrive in catalogue order, so a category header is emitted whenever
+/// the category changes from the previous entry. The list scrolls: the
+/// catalogue grows, the column does not.
+export component ModuleToolbox inherits Rectangle {
+    in property <[ModuleEntry]> modules;
+    in property <string> current-module: "";
+    callback module-selected(string);
+
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 6px;
+
+        Text {
+            text: "MODULES";
+            color: Theme.text-muted;
+            font-size: 11px;
+            font-weight: 700;
+        }
+
+        ScrollView {
+            VerticalLayout {
+                spacing: 2px;
+
+                for entry[i] in modules: VerticalLayout {
+                    spacing: 2px;
+
+                    if i == 0 || modules[i - 1].category != entry.category: Text {
+                        height: 18px;
+                        text: entry.category;
+                        color: Theme.text-muted;
+                        font-size: 10px;
+                        font-weight: 600;
+                        vertical-alignment: bottom;
+                    }
+
+                    Rectangle {
+                        height: 26px;
+                        border-radius: Theme.radius;
+                        background: entry.name == current-module ? Theme.accent-soft
+                            : entry-touch.has-hover ? Theme.panel-alt
+                            : transparent;
+                        border-width: 1px;
+                        border-color: entry.name == current-module ? Theme.accent : transparent;
+
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 6px;
+                            spacing: 6px;
+
+                            Text {
+                                horizontal-stretch: 1;
+                                text: entry.name;
+                                color: Theme.text;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                            }
+
+                            Rectangle {
+                                width: badge-text.preferred-width + 12px;
+                                height: 16px;
+                                border-radius: 8px;
+                                background: entry.status == "prototype"
+                                    ? Theme.success.with-alpha(0.14)
+                                    : Theme.panel-alt;
+                                border-width: 1px;
+                                border-color: entry.status == "prototype"
+                                    ? Theme.success.with-alpha(0.6)
+                                    : Theme.border;
+
+                                badge-text := Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: entry.status;
+                                    color: entry.status == "prototype"
+                                        ? Theme.success
+                                        : Theme.text-muted;
+                                    font-size: 9px;
+                                    font-weight: 600;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        entry-touch := TouchArea {
+                            clicked => {
+                                module-selected(entry.name);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

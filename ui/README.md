@@ -10,6 +10,8 @@ ui/
   fem_ui.slint              main window
   theme.slint               colours and spacing
   components/
+    module_toolbox.slint    module list grouped by category, with status badges
+    cad_panel.slint         Geometry-step CAD source and actions
     sidebar.slint           workflow navigation
     viewport.slint          stylised 3D viewport placeholder
     properties_panel.slint  per-step settings
@@ -68,12 +70,40 @@ solver moves to a worker thread and reports progress, as described in
 
 ## Modules
 
-The module selector is populated from `fem::module_catalog()`
-(`include/fem/modules/module_catalog.h`): static structural, modal, thermal,
-CFD, electromagnetics, acoustics, multiphysics and optimization. Selecting a
-module replaces the workflow steps in the sidebar and updates the module
-status in the properties panel. Only static structural is a prototype; the
-others are planned.
+`ModuleToolbox` (`ui/components/module_toolbox.slint`) is the module selector. It
+renders the whole of `fem::module_catalog()`
+(`include/fem/modules/module_catalog.h`) as a compact vertical list: static
+structural, modal, thermal, CFD, electromagnetics, acoustics, multiphysics and
+optimization. Entries are grouped by category with a header per category, and
+each row carries a status badge — only static structural is a prototype, the
+rest are planned. The active module is highlighted.
+
+The toolbox receives a `[ModuleEntry]` model built in `main.cc` from the
+catalogue (`name`, `category`, `status`) and emits `module-selected(name)`.
+Selecting a module replaces the workflow steps in the sidebar, resets the step
+to Geometry, updates the module name and status in the toolbar and properties
+panel, and tells the `FemService` which module is active. Grouping relies on
+catalogue order: a category must stay in one contiguous run, which
+`tests/test_module_catalog.cc` enforces.
+
+The left column of the window is the navigator: modules on top (the list
+scrolls when the catalogue grows past the fixed column height), workflow steps
+below. The window has no module ComboBox any more, so the toolbox is the single
+source of module selection.
+
+## CAD panel
+
+`CadPanel` (`ui/components/cad_panel.slint`) is shown above the viewport while
+the Geometry step is active. It names the CAD source
+(`fixtures/cad/plate.step`, 100 × 60 × 10 mm, one body), the exchange format
+(SolidCraft → STEP AP242) and offers two actions:
+
+- **Open STEP** calls the existing `open-step` callback, which asks the
+  `FemService` to load the file and reports the outcome in the status bar.
+- **Edit in SolidCraft** is a stub: it sets a note in the panel and reports in
+  the status bar that the CAD integration is not wired yet. Launching a CAD
+  editor is a desktop integration rather than a solver call, so it is not part
+  of `FemService`.
 
 The coverage study is `docs/ansys-coverage.md`; the scope decision is
 `docs/adr/0006-modular-workbench.md`.

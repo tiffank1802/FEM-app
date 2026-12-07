@@ -35,6 +35,21 @@ int main() {
   check(names.size() == catalog.size(), "module names are unique");
   check(ids.size() == catalog.size(), "module ids are unique");
 
+  // ModuleToolbox emits a category header whenever the category changes, so
+  // display order must keep each category in one contiguous run.
+  std::set<std::string> closed_categories;
+  for (std::size_t i = 0; i < catalog.size(); ++i) {
+    const std::string &category = catalog[i].category;
+    if (i > 0 && category == catalog[i - 1].category) {
+      continue;
+    }
+    check(closed_categories.count(category) == 0,
+          "category appears in one contiguous run");
+    if (i > 0) {
+      closed_categories.insert(catalog[i - 1].category);
+    }
+  }
+
   const auto &structural = fem::module_info(fem::ModuleId::static_structural);
   check(structural.name == "Static structural", "static structural is first");
   check(structural.status == fem::ModuleStatus::prototype,
