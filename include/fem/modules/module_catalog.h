@@ -48,4 +48,8 @@ const ModuleInfo &module_info(ModuleId id);
 std::string to_string(ModuleId id);
 std::string to_string(ModuleStatus status);
 
+/// Parse a module id produced by to_string(). Throws std::invalid_argument
+/// when the string is unknown.
+ModuleId module_id_from_string(const std::string &id);
+
 } // namespace fem

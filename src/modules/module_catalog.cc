@@ -149,4 +149,13 @@ std::string to_string(ModuleStatus status) {
   return "unknown";
 }
 
+ModuleId module_id_from_string(const std::string &id) {
+  for (const auto &module : catalog) {
+    if (to_string(module.id) == id) {
+      return module.id;
+    }
+  }
+  throw std::invalid_argument("unknown module id: " + id);
+}
+
 } // namespace fem
