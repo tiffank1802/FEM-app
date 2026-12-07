@@ -1,0 +1,51 @@
+{
+  "version": 2,
+  "configurePresets": [
+    {
+      "name": "contracts",
+      "displayName": "Contracts only (no deal.II)",
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build/contracts",
+      "cacheVariables": {
+        "FEM_WITH_DEALII": "OFF",
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "dealii",
+      "displayName": "deal.II build",
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build/dealii",
+      "cacheVariables": {
+        "FEM_REQUIRE_DEALII": "ON",
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "contracts",
+      "configurePreset": "contracts"
+    },
+    {
+      "name": "dealii",
+      "configurePreset": "dealii"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "contracts",
+      "configurePreset": "contracts",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "dealii",
+      "configurePreset": "dealii",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
+  ]
+}
