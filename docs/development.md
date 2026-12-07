@@ -93,6 +93,9 @@ scripts/make_fixtures.sh
 
 ## Parallel development with worktrees
 
+See [parallel-development.md](parallel-development.md) for conventions, workstream
+ownership, and integration rules.
+
 One worktree per workstream, one short-lived branch per worktree:
 
 ```sh
