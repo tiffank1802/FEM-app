@@ -19,6 +19,7 @@ ui/
     tool_button.slint       flat toolbar button
   fem_service.h             backend interface, no deal.II dependency
   stub_fem_service.h/.cc    status-only backend used until the solver lands
+  job_runner.h/.cc          worker thread + UI-thread completion posting
   main.cc                   C++ entry point, wires callbacks to a FemService
   test_stub_fem_service.cc  contract test for the stub
   web/                      Emscripten page and build notes
@@ -67,6 +68,28 @@ deal.II-backed `LocalFemService` replaces the stub once the solver worktree
 lands. Calls are synchronous, so the service must return quickly; the real
 solver moves to a worker thread and reports progress, as described in
 `docs/adr/0004-slint-ui.md`.
+
+## Background jobs
+
+`JobRunner` (`ui/job_runner.h`) owns one worker thread and runs one job at a
+time. Mesh and solver actions are submitted to it from `main.cc`:
+
+- the window's `busy` property is set before `submit()` and cleared in the
+  completion callback, so the UI shows a running job and ignores new actions
+  while one is in flight;
+- `on_finished` is posted back through an injected
+  `std::function<void(std::function<void()>)>`; the default uses
+  `slint::invoke_from_event_loop`, so status and busy updates always touch the
+  window from the UI thread;
+- `submit()` returns `false` instead of queueing a second job while one runs;
+- the destructor stops the worker and joins it. No thread is detached, and a
+  running job is allowed to finish before shutdown.
+
+Open STEP stays synchronous on the UI thread because it is cheap, and it is
+ignored while a job is in flight so the worker never races with the UI for the
+service. `tests/test_job_runner.cc` injects its own post function (a queue
+drained on the test's main thread) so it covers the runner without a Slint
+event loop.
 
 ## Modules
 

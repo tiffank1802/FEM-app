@@ -8,9 +8,11 @@
 /// deal.II service on desktop (`LocalFemService`) and an HTTP service in the
 /// browser (`RemoteFemService`); see `docs/adr/0004-slint-ui.md`.
 ///
-/// Calls are synchronous and must return quickly: an implementation that runs
-/// a solve blocks the UI thread. The deal.II service is expected to move the
-/// solve to a worker thread and report progress through a callback.
+/// Calls are synchronous and must return quickly. The UI runs solver and mesh
+/// calls on a JobRunner worker thread (ui/job_runner.h) and keeps other calls
+/// off the service while that job is in flight, so an implementation is never
+/// called concurrently. `status()` is read back on the UI thread from the
+/// posted completion callback.
 class FemService {
 public:
   virtual ~FemService() = default;

@@ -1,4 +1,5 @@
 #include "fem_ui.h"
+#include "job_runner.h"
 #include "stub_fem_service.h"
 
 #include <fem/modules/module_catalog.h>
@@ -44,6 +45,10 @@ int main() {
   const std::string step_path = "fixtures/cad/plate.step";
   const auto &modules = fem::module_catalog();
 
+  // Solver and mesh work runs here, off the UI thread. Completions are posted
+  // back with slint::invoke_from_event_loop, so they may touch the window.
+  JobRunner runner;
+
   window->set_module_entries(module_entries_model(modules));
 
   const auto activate_module = [&](std::size_t index) {
@@ -59,6 +64,12 @@ int main() {
   activate_module(0);
 
   window->on_module_selected([&](const slint::SharedString &name) {
+    // The worker owns the service while a job runs: do not call it from here.
+    // `busy` stays set until the posted completion callback clears it, which
+    // also covers the gap between the job ending and the callback running.
+    if (window->get_busy()) {
+      return;
+    }
     const std::string selected(name);
     for (std::size_t i = 0; i < modules.size(); ++i) {
       if (modules[i].name == selected) {
@@ -69,6 +80,10 @@ int main() {
   });
 
   window->on_open_step([window, fem, step_path]() {
+    if (window->get_busy()) {
+      window->set_status("Wait for the running job to finish");
+      return;
+    }
     fem->open_step(step_path);
     window->set_status(slint::SharedString(fem->status()));
     std::cout << "open-step: " << fem->status() << '\n';
@@ -82,19 +97,42 @@ int main() {
     std::cout << "edit-in-solidcraft: " << message << '\n';
   });
 
-  window->on_export_mesh([window, fem]() {
-    fem->generate_mesh();
-    window->set_status(slint::SharedString(fem->status()));
-    std::cout << "export-mesh: " << fem->status() << '\n';
+  window->on_export_mesh([window, fem, &runner]() {
+    if (window->get_busy()) {
+      return;
+    }
+    window->set_busy(true);
+    window->set_status("Meshing...");
+    const bool accepted = runner.submit(
+        [fem]() { fem->generate_mesh(); },
+        [window, fem]() {
+          window->set_busy(false);
+          window->set_status(slint::SharedString(fem->status()));
+          std::cout << "export-mesh: " << fem->status() << '\n';
+        });
+    if (!accepted) {
+      window->set_busy(false);
+      window->set_status("The mesh job could not be started");
+    }
   });
 
-  window->on_run_solver([window, fem]() {
+  window->on_run_solver([window, fem, &runner]() {
+    if (window->get_busy()) {
+      return;
+    }
     window->set_busy(true);
     window->set_status("Solver running...");
-    fem->run_solver();
-    window->set_busy(false);
-    window->set_status(slint::SharedString(fem->status()));
-    std::cout << "run-solver: " << fem->status() << '\n';
+    const bool accepted = runner.submit(
+        [fem]() { fem->run_solver(); },
+        [window, fem]() {
+          window->set_busy(false);
+          window->set_status(slint::SharedString(fem->status()));
+          std::cout << "run-solver: " << fem->status() << '\n';
+        });
+    if (!accepted) {
+      window->set_busy(false);
+      window->set_status("The solver job could not be started");
+    }
   });
 
   window->run();
