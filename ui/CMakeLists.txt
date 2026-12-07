@@ -36,9 +36,18 @@ add_library(fem_ui_service STATIC
 )
 target_include_directories(fem_ui_service PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
+# JobRunner posts completions through slint::invoke_from_event_loop, so it
+# depends on Slint while the service contract above stays Slint-free.
+add_library(fem_ui_jobs STATIC
+  job_runner.cc
+  job_runner.h
+)
+target_include_directories(fem_ui_jobs PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(fem_ui_jobs PUBLIC Slint::Slint)
+
 add_executable(fem_ui main.cc)
 slint_target_sources(fem_ui fem_ui.slint EDITION 1.19)
-target_link_libraries(fem_ui PRIVATE Slint::Slint fem_ui_service fem_modules)
+target_link_libraries(fem_ui PRIVATE Slint::Slint fem_ui_service fem_ui_jobs fem_modules)
 
 if(EMSCRIPTEN)
   # Emit fem_ui.js + fem_ui.wasm and ship our own page next to them.
@@ -57,6 +66,11 @@ if(BUILD_TESTING)
   target_link_libraries(test_stub_fem_service PRIVATE fem_ui_service fem_modules)
   add_test(NAME ui.stub_fem_service COMMAND test_stub_fem_service)
   set_tests_properties(ui.stub_fem_service PROPERTIES LABELS "ui")
+
+  add_executable(test_job_runner ${PROJECT_SOURCE_DIR}/tests/test_job_runner.cc)
+  target_link_libraries(test_job_runner PRIVATE fem_ui_jobs)
+  add_test(NAME ui.job_runner COMMAND test_job_runner)
+  set_tests_properties(ui.job_runner PROPERTIES LABELS "ui")
 endif()
 
 if(WIN32)
