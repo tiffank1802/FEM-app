@@ -33,6 +33,17 @@ docker build -t fem-dev -f docker/Dockerfile.dev .
 docker run --rm -it -v "$PWD:/work" fem-dev
 ```
 
+On macOS with Colima, the repository ships a wrapper that runs a command in the
+deal.II image (the default command builds and tests the deal.II targets):
+
+```sh
+scripts/dealii-container.sh
+scripts/dealii-container.sh bash -lc "c++ --version"
+```
+
+It uses the Docker context `colima` by default; override with
+`FEM_DOCKER_CONTEXT` and the image with `FEM_DEALII_IMAGE`.
+
 ### macOS
 
 Gmsh is available through Homebrew:
