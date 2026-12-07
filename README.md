@@ -17,6 +17,8 @@ Targets that link against deal.II require a deal.II 9.5+ installation.
 include/fem/contracts/   Pure C++ contracts (no deal.II dependency)
 include/fem/io/          deal.II mesh input
 include/fem/modules/     Simulation module catalogue
+include/fem/study/       Study description handed to solvers
+include/fem/backends/    Solver backend interface and registry
 src/                     Library implementation
 apps/fem_app/            Command-line entry point
 ui/                      Slint desktop and web UI
