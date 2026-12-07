@@ -129,6 +129,18 @@ if(FEM_WITH_DEALII)
     add_subdirectory(src)
     add_subdirectory(apps)
 
+    # The deal.II-backed UI service builds without Slint. The final
+    # fem_ui_local executable needs both toolchains in one environment; see
+    # ui/README.md.
+    add_library(fem_ui_local_service STATIC
+      ui/local_fem_service.cc
+    )
+    target_include_directories(fem_ui_local_service PUBLIC
+      ${CMAKE_CURRENT_SOURCE_DIR}/ui
+    )
+    target_link_libraries(fem_ui_local_service fem_solvers fem_modules)
+    deal_ii_setup_target(fem_ui_local_service)
+
     if(BUILD_TESTING)
       add_executable(test_mesh_reader tests/test_mesh_reader.cc)
       target_link_libraries(test_mesh_reader fem_io)
@@ -147,6 +159,17 @@ if(FEM_WITH_DEALII)
       add_test(NAME solvers.linear_elasticity COMMAND test_linear_elasticity)
       set_tests_properties(solvers.linear_elasticity
         PROPERTIES LABELS "structural" TIMEOUT 600
+      )
+
+      add_executable(test_local_fem_service tests/test_local_fem_service.cc)
+      target_link_libraries(test_local_fem_service fem_ui_local_service)
+      target_compile_definitions(test_local_fem_service PRIVATE
+        FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+      )
+      deal_ii_setup_target(test_local_fem_service)
+      add_test(NAME ui.local_fem_service COMMAND test_local_fem_service)
+      set_tests_properties(ui.local_fem_service
+        PROPERTIES LABELS "ui" TIMEOUT 600
       )
     endif()
   elseif(FEM_REQUIRE_DEALII)
