@@ -18,6 +18,9 @@ target_compile_features(fem_contracts INTERFACE cxx_std_20)
 add_library(fem_modules src/modules/module_catalog.cc)
 target_link_libraries(fem_modules PUBLIC fem_contracts)
 
+add_library(fem_backends src/backends/backend_registry.cc)
+target_link_libraries(fem_backends PUBLIC fem_contracts fem_modules)
+
 include(CTest)
 
 if(BUILD_TESTING)
@@ -28,6 +31,10 @@ if(BUILD_TESTING)
   add_executable(test_module_catalog tests/test_module_catalog.cc)
   target_link_libraries(test_module_catalog PRIVATE fem_modules)
   add_test(NAME modules.catalog COMMAND test_module_catalog)
+
+  add_executable(test_backend_registry tests/test_backend_registry.cc)
+  target_link_libraries(test_backend_registry PRIVATE fem_backends)
+  add_test(NAME backends.registry COMMAND test_backend_registry)
 
   add_executable(test_msh_meta tests/test_msh_meta.cc)
   target_link_libraries(test_msh_meta PRIVATE fem_contracts)
