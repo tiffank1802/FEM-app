@@ -19,6 +19,7 @@ ui/
     tool_button.slint       flat toolbar button
   fem_service.h             backend interface, no deal.II dependency
   stub_fem_service.h/.cc    status-only backend used until the solver lands
+  local_fem_service.h/.cc   deal.II-backed backend (mesh metadata + linear elasticity)
   job_runner.h/.cc          worker thread + UI-thread completion posting
   main.cc                   C++ entry point, wires callbacks to a FemService
   test_stub_fem_service.cc  contract test for the stub
@@ -63,11 +64,25 @@ up to 1.19 apply and the compiler stops asking which edition to use.
 buildable without the solver.
 
 Today it is backed by `StubFemService`, which only updates the status bar; the
-Open STEP, Mesh and Run buttons therefore report what they would do. A
-deal.II-backed `LocalFemService` replaces the stub once the solver worktree
-lands. Calls are synchronous, so the service must return quickly; the real
-solver moves to a worker thread and reports progress, as described in
+Open STEP, Mesh and Run buttons therefore report what they would do. Calls are
+synchronous, so the service must return quickly; the real solver moves to a
+worker thread and reports progress, as described in
 `docs/adr/0004-slint-ui.md`.
+
+`LocalFemService` (`ui/local_fem_service.h`) is the deal.II-backed
+implementation: it checks the mesh file, reports its Gmsh metadata through
+`fem::read_msh_meta`, and solves the plate with `fem::LinearElasticity<3>`
+(fixed bottom, 100 MPa traction on top). STEP tessellation and the real Gmsh
+invocation are documented follow-ups; until then the service reads an existing
+`.msh` file and says so in the status message. It is built as the
+`fem_ui_local_service` library from the deal.II block of the root
+`CMakeLists.txt`, with `tests/test_local_fem_service.cc` (label `ui`).
+
+Linking it into the Slint executable is the remaining step: the final
+`fem_ui_local` executable needs an environment that has both Slint and deal.II,
+which is not available yet. Until then `fem_ui` keeps using the stub, and the
+service is built and tested through the deal.II container
+(`scripts/dealii-container.sh`).
 
 ## Background jobs
 
