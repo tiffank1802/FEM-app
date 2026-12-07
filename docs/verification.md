@@ -1,0 +1,271 @@
+# Verification Strategy
+
+Status: draft, 2026-12-07. Companion to `docs/implementation-plan.md` and
+`docs/adr/0007-verification-strategy.md`.
+
+This document defines how a module earns the `prototype` label. It is
+consistent with the module catalogue (`include/fem/modules/module_catalog.h`)
+and the coverage map (`docs/ansys-coverage.md`).
+
+## 1. Rules
+
+1. A module is `planned` until its verification matrix passes (ADR 0007).
+2. Every PDE module has at least one analytical or method-of-manufactured-
+   solutions (MMS) case with a quantitative tolerance.
+3. Every module has mesh/unit/boundary-id regression checks.
+4. Cross-code comparisons (Code_Aster, CalculiX, FEniCS, OpenFOAM, Elmer,
+   ANSYS student where licence allows) are recorded with source, version,
+   mesh and model options. They are diagnostic unless the reference provenance
+   is complete.
+5. Evidence is stored as automated tests, convergence CSVs, reference VTU
+   fields, or a documented manual command with captured output.
+
+## 2. Evidence format
+
+Each verification case records:
+
+| Field | Meaning |
+|---|---|
+| `id` | Stable case id, e.g. `STR-ANA-01` |
+| `type` | `analytical`, `mms`, `benchmark`, `cross-code`, `regression`, `performance` |
+| `module` | Catalogue module / sub-capability |
+| `fixture` | Mesh or geometry source (`fixtures/...`, STEP script, or generated) |
+| `quantity` | What is compared (displacement, eigenfrequency, heat flux, etc.) |
+| `tolerance` | Numeric pass/fail rule |
+| `evidence` | CTest name, CSV path, VTU reference, or manual command |
+| `owner` | Workstream/worktree responsible |
+
+Reference artifacts live under `tests/reference/<module>/` (CSV/JSON/VTU
+golden files) when they are small and deterministic. Large meshes and solver
+outputs are generated, not committed.
+
+## 3. Global regression checks (all modules)
+
+These checks run before module-specific verification.
+
+| ID | Check | Method | Tolerance / pass rule | Evidence |
+|---|---|---|---|---|
+| GLO-MESH-01 | MSH 2.2 import | Read committed `fixtures/2d/*.msh` and `fixtures/3d/*.msh` with `MeshReader<dim>` and `read_msh_meta` | Reads without exception; cell/face counts match fixture metadata | `tests/test_mesh_reader.cc`, `tests/test_msh_meta.cc` |
+| GLO-MESH-02 | Boundary id stability | Compare parsed `boundary_names` / `material_names` against the matching fixture `.json` | Exact id-name match | `tests/test_mesh_meta_json.cc` |
+| GLO-MESH-03 | No hard-coded ids | Solver/model setup resolves BCs by name/id from `MeshMeta`; no literal ids outside fixtures/tests | Code review + grep gate in CI (`rg` for forbidden patterns in module code) | CI lint step |
+| GLO-UNIT-01 | Unit contract | `MeshMeta::validate` rejects empty source and unsupported unit; solvers document expected unit | Invalid metadata fails with clear error; unit recorded in study/result metadata | `tests/test_mesh_meta.cc` + module tests |
+| GLO-UNIT-02 | Unit scaling | Run the same cantilever/thermal case expressed in `mm` and `m` with equivalent loads/properties | Compared dimensionless or SI-normalized result within 1e-10 relative | module regression test |
+| GLO-IO-01 | VTU output | Every solver writes a VTU/VTU series readable by `vtk`/ParaView | File exists, contains expected point/cell fields, non-empty mesh | CTest smoke + Python `vtk` check |
+| GLO-IO-02 | Study serialization | `Study` round-trips (geometry, module, mesh, materials, BCs, solver settings) | JSON/YAML round-trip equality on canonicalized fields | `tests/test_study_*.cc` |
+| GLO-UI-01 | Service contract | `FemService` stub drives open/select/mesh/run/status without deal.II | `tests/test_stub_fem_service.cc` passes | CTest contracts preset |
+| GLO-CAD-01 | STEP->MSH pipeline | `scripts/make_fixtures.sh` regenerates fixtures from STEP/Gmsh scripts | Script exits 0; regenerated MSH has same physical group ids | CI/manual script check |
+
+## 4. Numerical verification conventions
+
+- **MMS**: choose an analytic solution `u_exact`, compute source term/boundary
+  data by substitution, solve on refined meshes, and check convergence order.
+- **Convergence**: report `h`, error norm, and observed order. At least 3 mesh
+  levels unless the analytic solution lies in the FE space.
+- **Norms**: use `L2`, `H1` or energy norm as appropriate; report which norm.
+- **Tolerance types**:
+  - `rel` = relative error `|x-x_ref|/max(|x_ref|, eps)`.
+  - `abs` = absolute error.
+  - `order` = observed convergence order within tolerance of theoretical order.
+- **Simplex/hex**: per ADR 0002, every new feature is validated on the simplex
+  path before it is considered done. Hex is validated for structured/simple
+  geometries.
+
+## 5. Verification matrix by module
+
+### 5.1 Static structural (`static_structural`)
+
+deal.II building blocks: `step-8` (`FESystem`, elasticity), `step-17/18`
+(parallel PETSc/MPI), `step-20` (mixed/Raviart-Thomas, for reference),
+`VectorTools::interpolate_boundary_values`, `AffineConstraints`,
+`FE_SimplexP`/`FE_Q`, `QGaussSimplex`/`QGauss`, `MappingFE`/`MappingQ`,
+`DataOut`.
+
+| ID | Type | Case | Quantity | Tolerance | Evidence |
+|---|---|---|---|---|---|
+| STR-ANA-01 | analytical | 2D/3D cantilever beam, tip load | tip displacement | rel <= 2% vs Euler-Bernoulli/Timoshenko reference (state which) | `tests/structural/test_cantilever.cc` + CSV |
+| STR-ANA-02 | analytical | Thick cylinder (Lame) under internal pressure | radial/hoop stress | rel <= 1% away from boundary layer | `tests/structural/test_lame_cylinder.cc` |
+| STR-ANA-03 | analytical | Infinite plate with circular hole (Kirsch) | max hoop stress concentration | rel <= 3% on sufficiently large domain; mesh-convergence shown | `tests/structural/test_plate_hole.cc` |
+| STR-MMS-01 | mms | Manufactured displacement on unit square/cube | `L2` displacement, `H1` stress/displacement | observed order >= p for `L2`, >= p-1 for `H1` (p = FE degree), over 3 refinements | `tests/structural/test_mms_elasticity.cc` |
+| STR-BEN-01 | benchmark | NAFEMS LE1/LE10-style linear elastic benchmark (or equivalent published case) | displacement/stress at probe points | rel <= 5% or within published band | `tests/reference/structural/` + report |
+| STR-XC-01 | cross-code | Same cantilever/plate-hole in CalculiX or Code_Aster | displacement/stress field | rel <= 5% with documented mesh/model | manual record in `docs/verification.md` appendix |
+| STR-REG-01 | regression | Committed cantilever fixture (tet + hex) | max displacement, reaction sum | rel <= 1e-10 vs golden CSV | CTest |
+| STR-REG-02 | regression | Boundary/material ids from mesh drive BC/material assignment | no "missing boundary id" / wrong-id assignment | exact | unit test |
+
+Promotion gate: STR-ANA-01/02, STR-MMS-01, STR-REG-01/02 pass on simplex and
+hex paths; STR-ANA-03 or STR-BEN-01 passes.
+
+### 5.2 Modal (`modal`)
+
+deal.II building blocks: `step-36` (eigensolver, SLEPc/PETSc), `ArpackSolver`,
+`SLEPcWrappers`, `AffineConstraints` for supports, `FESystem`.
+
+| ID | Type | Case | Quantity | Tolerance | Evidence |
+|---|---|---|---|---|---|
+| MOD-ANA-01 | analytical | 3D cantilever beam, free vibration | first 6 natural frequencies | rel <= 3% vs Euler-Bernoulli/Timoshenko analytical (mode-matched) | `tests/modal/test_cantilever_modes.cc` |
+| MOD-ANA-02 | analytical | Rectangular membrane / simply supported plate (as applicable) | eigenfrequencies | rel <= 2% | `tests/modal/test_plate_modes.cc` |
+| MOD-MMS-01 | mms | Manufactured eigenproblem or resolved analytical spectrum on unit domain | eigenvalue convergence | observed eigenvalue order >= 2p over 3 refinements | `tests/modal/test_eigen_convergence.cc` |
+| MOD-REG-01 | regression | Rigid-body modes for unconstrained structure | first 6 frequencies ~ 0 | abs <= 1e-6 * first elastic frequency (or absolute 1e-3 Hz scaled) | CTest |
+| MOD-REG-02 | regression | Supported structure has no spurious zero modes | count of near-zero modes | exact expected count | CTest |
+| MOD-XC-01 | cross-code | Cantilever modes in Code_Aster/CalculiX | first 6 frequencies | rel <= 5% | manual record |
+
+Promotion gate: MOD-ANA-01, MOD-REG-01/02 pass; MOD-MMS-01 or MOD-ANA-02
+passes.
+
+### 5.3 Thermal (`thermal`)
+
+deal.II building blocks: `step-26` (heat equation, adaptive, transient),
+`step-86` (PETSc SNES/TS time stepping), `VectorTools::interpolate_boundary_values`,
+`FE_Q`/`FE_SimplexP`, `QGauss`.
+
+| ID | Type | Case | Quantity | Tolerance | Evidence |
+|---|---|---|---|---|---|
+| THM-ANA-01 | analytical | 1D/2D steady conduction slab, Dirichlet/Neumann | temperature profile, heat flux | rel <= 1e-8 for linear solution with linear elements; otherwise order-consistent | `tests/thermal/test_steady_slab.cc` |
+| THM-ANA-02 | analytical | Transient conduction in slab (Fourier series / erf solution) | temperature at probe over time | rel <= 1% (space/time refined) | `tests/thermal/test_transient_slab.cc` |
+| THM-MMS-01 | mms | Manufactured scalar Poisson/heat source | `L2`/`H1` temperature error | observed order >= p / p-1 over 3 refinements | `tests/thermal/test_mms_heat.cc` |
+| THM-REG-01 | regression | Uniform temperature field, insulated boundaries | max-min temperature | abs <= 1e-12 | CTest |
+| THM-REG-02 | regression | Energy balance (steady) | integrated flux in = out | rel <= 1e-6 | CTest |
+| THM-XC-01 | cross-code | Same steady/transient case in Code_Aster/CalculiX | temperature field | rel <= 3% | manual record |
+
+Promotion gate: THM-ANA-01, THM-MMS-01, THM-REG-01/02 pass.
+
+### 5.4 Acoustics (`acoustics`)
+
+deal.II building blocks: `step-7` (Helmholtz), `step-29` (complex-valued,
+absorbing BC), `step-62` (elastic waves), `step-64` (matrix-free),
+`step-89` (MUMPS), `VectorTools`.
+
+| ID | Type | Case | Quantity | Tolerance | Evidence |
+|---|---|---|---|---|---|
+| ACU-ANA-01 | analytical | 1D/2D Helmholtz duct/plane wave | pressure amplitude/phase | rel <= 2% on resolved mesh (>= 10 elements per wavelength) | `tests/acoustics/test_helmholtz_duct.cc` |
+| ACU-ANA-02 | analytical | Rigid-wall cavity eigenfrequencies (acoustic modal) | eigenfrequencies | rel <= 2% for first modes | `tests/acoustics/test_cavity_modes.cc` |
+| ACU-MMS-01 | mms | Manufactured Helmholtz source | `L2` pressure error | observed order >= p over 3 refinements | `tests/acoustics/test_mms_helmholtz.cc` |
+| ACU-REG-01 | regression | Uniform pressure with zero source/Neumann | constant field | abs <= 1e-10 | CTest |
+| ACU-REG-02 | regression | Mesh resolution warning/metric | elements per wavelength computed | report >= 6 (warn) / >= 10 (pass) | solver report test |
+
+Promotion gate: ACU-ANA-01, ACU-MMS-01, ACU-REG-01 pass.
+
+### 5.5 Electromagnetics (`electromagnetics`)
+
+deal.II building blocks: `step-81` (time-harmonic Maxwell), `step-97/98`
+(magnetostatics, Nedelec, Raviart-Thomas), `FE_Nedelec`, `FE_RaviartThomas`,
+`FE_NedelecSZ`.
+
+| ID | Type | Case | Quantity | Tolerance | Evidence |
+|---|---|---|---|---|---|
+| EM-ANA-01 | analytical | Magnetostatic conductor / Biot-Savart-solvable geometry | B/H field at probe points | rel <= 5% (mesh refined) | `tests/em/test_magnetostatic_wire.cc` |
+| EM-ANA-02 | analytical | Time-harmonic waveguide / manufactured Maxwell | field components | rel <= 3% or MMS order >= p | `tests/em/test_waveguide_or_mms.cc` |
+| EM-MMS-01 | mms | Manufactured Maxwell/curl-curl source (Nedelec) | `L2`/H(curl) error | observed order consistent with element | `tests/em/test_mms_maxwell.cc` |
+| EM-REG-01 | regression | Divergence constraint / gauge (as applicable) | div B or residual norm | abs <= 1e-10 (solver tolerance) | CTest |
+| EM-XC-01 | cross-code | Magnetostatic benchmark in Elmer/GetDP | field values | rel <= 10% initial, tighten after mesh study | manual record |
+
+Promotion gate: EM-ANA-01 or EM-MMS-01 passes; EM-REG-01 passes.
+
+### 5.6 Fluid dynamics (`cfd`)
+
+deal.II building blocks: `step-22` (Stokes), `step-35` (Navier-Stokes),
+`step-55/56/57` (parallel/projection), `step-67/69` (compressible Euler, DG),
+`FE_Q`/`FESystem`, block preconditioners.
+
+| ID | Type | Case | Quantity | Tolerance | Evidence |
+|---|---|---|---|---|---|
+| CFD-ANA-01 | analytical | Poiseuille/channel flow (Stokes) | velocity profile, pressure gradient | rel <= 1% | `tests/cfd/test_poiseuille.cc` |
+| CFD-BEN-01 | benchmark | Lid-driven cavity (Re=100, 400) | velocity profiles at centerlines | rel <= 5% vs Ghia et al. reference data | `tests/cfd/test_lid_cavity.cc` + CSV |
+| CFD-MMS-01 | mms | Manufactured Stokes/NS source | `L2` velocity/pressure error | observed order consistent with element pair | `tests/cfd/test_mms_stokes.cc` |
+| CFD-REG-01 | regression | No-flow / hydrostatic | velocity norm | abs <= 1e-10 | CTest |
+| CFD-REG-02 | regression | Mass conservation | net boundary flux | rel <= 1e-8 | CTest |
+| CFD-XC-01 | cross-code | Lid-driven cavity in OpenFOAM | centerline velocities | rel <= 5% | manual record |
+
+Promotion gate: CFD-ANA-01, CFD-MMS-01, CFD-REG-01/02 pass; CFD-BEN-01 passes
+for the declared Reynolds number.
+
+### 5.7 Multiphysics (`multiphysics`)
+
+deal.II building blocks: `step-31/32` (Boussinesq/CHT), `step-46` (FSI),
+`step-60` (immersed FSI), `step-70` (co-simulation style coupling), `preCICE`
+adapter (external).
+
+| ID | Type | Case | Quantity | Tolerance | Evidence |
+|---|---|---|---|---|---|
+| MPH-ANA-01 | analytical | 1D thermal expansion / thermoelastic bar | displacement, stress | rel <= 2% | `tests/multiphysics/test_thermoelastic_bar.cc` |
+| MPH-BEN-01 | benchmark | Heated channel / natural convection (Boussinesq) | Nusselt number, velocity/temperature profiles | rel <= 5% vs reference | `tests/multiphysics/test_heated_channel.cc` |
+| MPH-MMS-01 | mms | Manufactured coupled scalar-vector problem | `L2` errors for both fields | observed order consistent with elements | `tests/multiphysics/test_mms_coupled.cc` |
+| MPH-REG-01 | regression | Coupling energy/flux conservation | interface residual | rel <= 1e-6 | CTest |
+| MPH-XC-01 | cross-code | Thermoelastic/CHT case in Code_Aster or OpenFOAM | field values | rel <= 5% | manual record |
+
+Promotion gate: MPH-ANA-01, MPH-REG-01 pass; one benchmark/cross-code case
+passes.
+
+### 5.8 Optimization (`optimization`)
+
+deal.II building blocks: `step-79` (topology optimization, SIMP/SAND),
+`step-93` (adjoint/optimization), external optimizers (Dakota, PETSc TAO,
+ROL).
+
+| ID | Type | Case | Quantity | Tolerance | Evidence |
+|---|---|---|---|---|---|
+| OPT-ANA-01 | analytical | Minimum compliance cantilever/MBB beam (known qualitative optimum) | compliance decrease, volume constraint | compliance <= baseline; volume within 1% of target | `tests/optimization/test_mbb_compliance.cc` |
+| OPT-REG-01 | regression | No-design-change case (uniform density fixed) | objective value | rel <= 1e-10 vs direct solve | CTest |
+| OPT-REG-02 | regression | Optimizer reproducibility | objective/history | exact for deterministic seed/settings | CTest |
+| OPT-BEN-01 | benchmark | Published MBB/topology case | topology/compliance | compliance within 10% of published reference; symmetry/volume satisfied | reference report |
+
+Promotion gate: OPT-ANA-01, OPT-REG-01/02 pass.
+
+## 6. MPI / HPC checks
+
+These apply to modules that claim parallel support (`step-17/18/40/55/56`
+style distributed deal.II).
+
+| ID | Check | Method | Pass rule | Evidence |
+|---|---|---|---|---|
+| HPC-MPI-01 | MPI correctness | Run the same case with 1, 2, 4 ranks | solution diff rel <= 1e-10 (or solver tolerance) across rank counts | CTest with `mpiexec -n N` |
+| HPC-MPI-02 | Partition independence | Compare distributed vs serial vector/field norms | rel <= 1e-10 | CTest |
+| HPC-SCALE-01 | Strong scaling smoke | Fixed problem, 1/2/4 ranks on CI-sized case | no slowdown > 2x regression vs recorded baseline; wall-clock reported | CI performance log (non-blocking initially) |
+| HPC-SCALE-02 | Weak scaling smoke | Scale DoFs with ranks | time/DoF within 2x of baseline | manual/HPC job record |
+| HPC-MEM-01 | Memory sanity | Run representative case under ASan/UBSan (serial) and massif/peak-RSS report (MPI) | no leaks/errors; peak RSS recorded | CI sanitizers + report |
+| HPC-IO-01 | Parallel output | MPI run writes VTU/PVTU readable in ParaView | parallel VTU opens; global field min/max matches serial | CTest |
+| HPC-DET-01 | Deterministic setup | Mesh partition/orientation handled consistently (`GridTools`, `DoFRenumbering`) | identical result across repeated runs | CTest |
+
+HPC checks are required before a module is described as "MPI-ready" in release
+notes. They are not required for the first serial `prototype` label unless the
+module's acceptance criteria include parallel execution.
+
+## 7. CI gates
+
+| Gate | When | Runs | Blocking |
+|---|---|---|---|
+| G0 Contracts | every PR / push | `cmake --preset contracts`, build, `ctest` (metadata, msh meta, module catalog, stub service) | yes |
+| G1 Lint/format | every PR | clang-format check, CMake format (if configured), no-hard-coded-id grep for module code | yes |
+| G2 deal.II build | PRs touching deal.II code; nightly | container build with `FEM_REQUIRE_DEALII=ON`, unit/integration tests | yes for deal.II PRs once container validated |
+| G3 Module verification | PRs touching a module | module-specific CTest label (`ctest -L structural`) including analytical/MMS/regression | yes for that module |
+| G4 MPI smoke | nightly / PRs touching parallel code | `mpiexec -n 2` selected tests | yes for MPI-labelled modules |
+| G5 Benchmarks/manual | release candidate / milestone | cross-code comparisons, larger benchmarks, HPC scaling | no (release checklist) |
+
+Promotion rule: a PR that changes `ModuleStatus` from `planned` to `prototype`
+must pass G0-G3 for that module and include evidence links in the PR/commit
+message.
+
+## 8. Definition of done for module promotion
+
+A module moves `planned -> prototype` only when all are true:
+
+- [ ] End-to-end path works: geometry/mesh input -> model setup -> solve ->
+      VTU output.
+- [ ] `ModuleInfo` steps and status in `module_catalog.cc` match reality.
+- [ ] All global checks GLO-MESH/UNIT/IO relevant to the module pass.
+- [ ] Module verification matrix cases required by Section 5 pass at declared
+      tolerances.
+- [ ] Simplex path validated (ADR 0002); hex path validated or explicitly
+      marked unsupported with a runtime error.
+- [ ] Tests are automated in CTest with a module label.
+- [ ] Reference numbers/provenance are committed (small) or documented
+      (external).
+- [ ] Known limitations are recorded in the module's doc/ADR.
+- [ ] CI gate G3 is green.
+
+## 9. Out-of-scope / non-FEM modules
+
+Modules classified as D in `docs/ansys-coverage.md` (ray optics, Twin Builder,
+Granta, Minerva/Cloud/AI, Scade/medini) are not verified as FEM solvers. If
+integrated, they get interface contract tests (input/output schema, process
+lifecycle, provenance) and are labelled by their own integration status, not
+`prototype` FEM solver status.
