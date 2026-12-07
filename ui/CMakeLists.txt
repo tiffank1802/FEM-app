@@ -38,7 +38,7 @@ target_include_directories(fem_ui_service PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
 add_executable(fem_ui main.cc)
 slint_target_sources(fem_ui fem_ui.slint EDITION 1.19)
-target_link_libraries(fem_ui PRIVATE Slint::Slint fem_ui_service)
+target_link_libraries(fem_ui PRIVATE Slint::Slint fem_ui_service fem_modules)
 
 if(EMSCRIPTEN)
   # Emit fem_ui.js + fem_ui.wasm and ship our own page next to them.
@@ -54,7 +54,7 @@ endif()
 
 if(BUILD_TESTING)
   add_executable(test_stub_fem_service test_stub_fem_service.cc)
-  target_link_libraries(test_stub_fem_service PRIVATE fem_ui_service)
+  target_link_libraries(test_stub_fem_service PRIVATE fem_ui_service fem_modules)
   add_test(NAME ui.stub_fem_service COMMAND test_stub_fem_service)
 endif()
 

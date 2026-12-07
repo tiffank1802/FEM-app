@@ -16,8 +16,10 @@ Targets that link against deal.II require a deal.II 9.5+ installation.
 ```
 include/fem/contracts/   Pure C++ contracts (no deal.II dependency)
 include/fem/io/          deal.II mesh input
+include/fem/modules/     Simulation module catalogue
 src/                     Library implementation
 apps/fem_app/            Command-line entry point
+ui/                      Slint desktop and web UI
 tests/                   Unit and integration tests
 fixtures/                Small deterministic meshes used by tests
 scripts/                 Toolchain, fixtures and worktree helpers
@@ -62,6 +64,10 @@ Work briefs are in `docs/tasks/`.
 ## Documentation
 
 - [Development guide](docs/development.md)
+- [ANSYS module coverage study](docs/ansys-coverage.md)
 - [ADR 0001: mesh pipeline](docs/adr/0001-mesh-pipeline.md)
 - [ADR 0002: simplex vs hex](docs/adr/0002-simplex-vs-hex.md)
 - [ADR 0003: dependencies](docs/adr/0003-dependencies.md)
+- [ADR 0004: Slint UI](docs/adr/0004-slint-ui.md)
+- [ADR 0005: parallel worktrees](docs/adr/0005-parallel-worktrees.md)
+- [ADR 0006: modular workbench](docs/adr/0006-modular-workbench.md)
