@@ -157,5 +157,64 @@ int main() {
     expect_throw([&] { backend.run(); }, "prepare", "run() before prepare()");
   }
 
+  // Component-wise Dirichlet conditions (`fixed-x`/`fixed-y`) model symmetry
+  // planes. Together with a normal traction they reproduce the constant-strain
+  // tension state of the square fixture exactly.
+  const std::filesystem::path square_mesh = (fixture_dir / "2d/square.msh").string();
+  {
+    fem::Study tension;
+    tension.module = fem::ModuleId::static_structural;
+    tension.mesh_path = square_mesh.string();
+    tension.materials["domain"] = "E=210000;nu=0.3";
+    tension.boundary_conditions["boundary_4"] = "fixed-x"; // left
+    tension.boundary_conditions["boundary_1"] = "fixed-y"; // bottom
+    tension.boundary_conditions["boundary_2"] = "traction=100"; // right
+    tension.solver_parameters["tolerance"] = "1e-12";
+    tension.solver_parameters["output"] =
+        (std::filesystem::temp_directory_path() / "fem_test_symmetry.vtu").string();
+
+    fem::LinearElasticity<2> solver;
+    solver.prepare(tension);
+    solver.run();
+    check(solver.status() == "solved", "2d symmetry case solves");
+    check(solver.strain_energy() > 0.0, "2d symmetry case has positive strain energy");
+    // Plane strain, sigma_xx = 100 MPa: U = (1 - nu^2) * 100^2 / (2 E).
+    const double exact = (1.0 - 0.3 * 0.3) * 100.0 * 100.0 / (2.0 * 210000.0);
+    check(std::abs(solver.strain_energy() - exact) <= 1e-10 * exact,
+          "2d symmetry case reproduces the constant-strain energy");
+  }
+
+  // A z component does not exist on a 2d mesh.
+  {
+    fem::Study broken;
+    broken.module = fem::ModuleId::static_structural;
+    broken.mesh_path = square_mesh.string();
+    broken.materials["domain"] = "E=210000;nu=0.3";
+    broken.boundary_conditions["boundary_4"] = "fixed-z";
+    expect_throw(
+        [&] {
+          fem::LinearElasticity<2> backend;
+          backend.prepare(broken);
+          backend.run();
+        },
+        "2d", "fixed-z on a 2d mesh");
+  }
+
+  // Only x/y/z are valid component names.
+  {
+    fem::Study broken;
+    broken.module = fem::ModuleId::static_structural;
+    broken.mesh_path = square_mesh.string();
+    broken.materials["domain"] = "E=210000;nu=0.3";
+    broken.boundary_conditions["boundary_4"] = "fixed-w";
+    expect_throw(
+        [&] {
+          fem::LinearElasticity<2> backend;
+          backend.prepare(broken);
+          backend.run();
+        },
+        "component", "unknown fixed component");
+  }
+
   return failures == 0 ? 0 : 1;
 }

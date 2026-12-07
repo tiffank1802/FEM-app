@@ -182,6 +182,66 @@ if(FEM_WITH_DEALII)
       set_tests_properties(solvers.heat_transfer
         PROPERTIES LABELS "thermal" TIMEOUT 600
       )
+      # Structural verification cases: tension patch test (exact linear
+      # solution) and Lame cylinder convergence study. See
+      # tests/verification/structural/README.md.
+      set(verification_output_dir "${CMAKE_CURRENT_BINARY_DIR}/verification")
+      add_executable(verify_linear_elasticity
+        tests/verification/structural/verify_linear_elasticity.cc
+      )
+      target_link_libraries(verify_linear_elasticity fem_solvers)
+      target_compile_definitions(verify_linear_elasticity PRIVATE
+        FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+      )
+      deal_ii_setup_target(verify_linear_elasticity)
+      add_test(
+        NAME structural.verification_linear_elasticity
+        COMMAND verify_linear_elasticity ${verification_output_dir}
+      )
+      set_tests_properties(structural.verification_linear_elasticity
+        PROPERTIES LABELS "structural" TIMEOUT 600
+      )
+
+      if(Python3_Interpreter_FOUND)
+        foreach(case lame_quad lame_simplex)
+          add_test(
+            NAME structural.${case}_convergence
+            COMMAND Python3::Interpreter
+                    ${CMAKE_CURRENT_SOURCE_DIR}/scripts/convergence_table.py
+                    ${verification_output_dir}/${case}.csv
+                    --expect 2.0 --tol 0.15
+          )
+          add_test(
+            NAME structural.${case}_golden
+            COMMAND Python3::Interpreter
+                    ${CMAKE_CURRENT_SOURCE_DIR}/scripts/compare_csv.py
+                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/verification/structural/reference/${case}.csv
+                    ${verification_output_dir}/${case}.csv
+                    --atol 1e-12 --rtol 1e-4
+          )
+          set_tests_properties(
+            structural.${case}_convergence
+            structural.${case}_golden
+            PROPERTIES
+              LABELS "structural"
+              DEPENDS structural.verification_linear_elasticity
+          )
+        endforeach()
+
+        add_test(
+          NAME structural.tension_patch_golden
+          COMMAND Python3::Interpreter
+                  ${CMAKE_CURRENT_SOURCE_DIR}/scripts/compare_csv.py
+                  ${CMAKE_CURRENT_SOURCE_DIR}/tests/verification/structural/reference/tension_patch.csv
+                  ${verification_output_dir}/tension_patch.csv
+                  --atol 1e-12 --rtol 1e-6
+        )
+        set_tests_properties(structural.tension_patch_golden
+          PROPERTIES
+            LABELS "structural"
+            DEPENDS structural.verification_linear_elasticity
+        )
+      endif()
     endif()
   elseif(FEM_REQUIRE_DEALII)
     message(FATAL_ERROR

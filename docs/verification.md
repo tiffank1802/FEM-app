@@ -83,7 +83,8 @@ deal.II building blocks: `step-8` (`FESystem`, elasticity), `step-17/18`
 | ID | Type | Case | Quantity | Tolerance | Evidence |
 |---|---|---|---|---|---|
 | STR-ANA-01 | analytical | 2D/3D cantilever beam, tip load | tip displacement | rel <= 2% vs Euler-Bernoulli/Timoshenko reference (state which) | `tests/structural/test_cantilever.cc` + CSV |
-| STR-ANA-02 | analytical | Thick cylinder (Lame) under internal pressure | radial/hoop stress | rel <= 1% away from boundary layer | `tests/structural/test_lame_cylinder.cc` |
+| STR-ANA-02 | analytical | Thick cylinder (Lame) under internal pressure, quarter annulus with symmetry | strain energy vs closed-form Lame energy | observed order 2 within 0.15 (P1), quad and simplex | `tests/verification/structural/verify_linear_elasticity.cc` + `reference/lame_*.csv` |
+| STR-PATCH-01 | analytical | Constant-strain tension patch test on `fixtures/2d/square.msh` | strain energy vs exact linear solution | rel <= 1e-10 (solver precision) | `tests/verification/structural/verify_linear_elasticity.cc` + `reference/tension_patch.csv` |
 | STR-ANA-03 | analytical | Infinite plate with circular hole (Kirsch) | max hoop stress concentration | rel <= 3% on sufficiently large domain; mesh-convergence shown | `tests/structural/test_plate_hole.cc` |
 | STR-MMS-01 | mms | Manufactured displacement on unit square/cube | `L2` displacement, `H1` stress/displacement | observed order >= p for `L2`, >= p-1 for `H1` (p = FE degree), over 3 refinements | `tests/structural/test_mms_elasticity.cc` |
 | STR-BEN-01 | benchmark | NAFEMS LE1/LE10-style linear elastic benchmark (or equivalent published case) | displacement/stress at probe points | rel <= 5% or within published band | `tests/reference/structural/` + report |
@@ -93,6 +94,13 @@ deal.II building blocks: `step-8` (`FESystem`, elasticity), `step-17/18`
 
 Promotion gate: STR-ANA-01/02, STR-MMS-01, STR-REG-01/02 pass on simplex and
 hex paths; STR-ANA-03 or STR-BEN-01 passes.
+
+Implemented so far: STR-PATCH-01 and STR-ANA-02 live in
+`tests/verification/structural/` (CTest label `structural`). The analytical
+derivations, provenance and golden-file conventions are documented in
+`tests/verification/structural/README.md`. STR-ANA-02 exercises the
+component-wise Dirichlet conditions (`fixed-x`/`fixed-y`) added to
+`LinearElasticity` for symmetry planes.
 
 ### 5.2 Modal (`modal`)
 
