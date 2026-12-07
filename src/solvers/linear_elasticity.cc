@@ -521,7 +521,7 @@ template <int dim> void LinearElasticity<dim>::solve() {
       !parent.empty()) {
     std::filesystem::create_directories(parent);
   }
-  std::ofstream output(std::filesystem::path(output_path_));
+  std::ofstream output{std::filesystem::path(output_path_)};
   if (!output) {
     throw std::runtime_error("cannot open output file '" + output_path_ + "'");
   }

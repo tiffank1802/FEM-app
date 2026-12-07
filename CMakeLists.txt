@@ -131,7 +131,7 @@ if(FEM_WITH_DEALII)
       add_test(NAME io.mesh_reader COMMAND test_mesh_reader)
 
       add_executable(test_linear_elasticity tests/test_linear_elasticity.cc)
-      target_link_libraries(test_linear_elasticity PRIVATE fem_solvers)
+      target_link_libraries(test_linear_elasticity fem_solvers)
       target_compile_definitions(test_linear_elasticity PRIVATE
         FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
       )
