@@ -56,7 +56,7 @@ inline void read_name_map(const JsonValue &object, const std::string &key,
   }
   for (const auto &entry : object.object) {
     const unsigned int id = parse_group_id(entry.first, key);
-    const std::string &name = expect_string(entry.second, key + "." + entry.first);
+    const std::string name = expect_string(entry.second, key + "." + entry.first);
     if (!out.emplace(id, name).second) {
       throw std::runtime_error("malformed mesh metadata JSON: \"" + key +
                                "\" lists id " + std::to_string(id) + " more than once");
