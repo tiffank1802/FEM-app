@@ -21,6 +21,9 @@ target_link_libraries(fem_modules PUBLIC fem_contracts)
 add_library(fem_backends src/backends/backend_registry.cc)
 target_link_libraries(fem_backends PUBLIC fem_contracts fem_modules)
 
+add_library(fem_runtime src/runtime/study_runner.cc)
+target_link_libraries(fem_runtime PUBLIC fem_backends fem_contracts fem_modules)
+
 add_library(fem_study src/study/study_json.cc)
 target_link_libraries(fem_study PUBLIC fem_contracts fem_modules)
 
@@ -112,6 +115,11 @@ if(BUILD_TESTING)
   target_link_libraries(test_study_json PRIVATE fem_study)
   add_test(NAME study.json COMMAND test_study_json)
   set_tests_properties(study.json PROPERTIES LABELS "contracts")
+
+  add_executable(test_study_runner tests/test_study_runner.cc)
+  target_link_libraries(test_study_runner PRIVATE fem_runtime)
+  add_test(NAME runtime.study_runner COMMAND test_study_runner)
+  set_tests_properties(runtime.study_runner PROPERTIES LABELS "contracts")
 endif()
 
 if(FEM_WITH_DEALII)

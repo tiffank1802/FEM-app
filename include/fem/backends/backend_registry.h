@@ -20,9 +20,15 @@ public:
   /// Returns the backend registered under @p id, or nullptr when absent.
   const SolverBackend *find_backend(const std::string &id) const;
 
+  /// Non-const overload for callers that prepare and run the backend.
+  SolverBackend *find_backend(const std::string &id);
+
   /// Returns the first registered backend that supports @p module.
   /// Throws std::runtime_error when no backend supports it.
   const SolverBackend &backend_for(ModuleId module) const;
+
+  /// Non-const overload for callers that prepare and run the backend.
+  SolverBackend &backend_for(ModuleId module);
 
   /// Registered backends, in registration order.
   std::vector<const SolverBackend *> list_backends() const;
