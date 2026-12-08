@@ -172,6 +172,17 @@ if(FEM_WITH_DEALII)
         PROPERTIES LABELS "structural" TIMEOUT 600
       )
 
+      add_executable(test_contact tests/test_contact.cc)
+      target_link_libraries(test_contact fem_solvers)
+      target_compile_definitions(test_contact PRIVATE
+        FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+      )
+      deal_ii_setup_target(test_contact)
+      add_test(NAME solvers.contact COMMAND test_contact)
+      set_tests_properties(solvers.contact
+        PROPERTIES LABELS "structural" TIMEOUT 600
+      )
+
       add_executable(test_local_fem_service tests/test_local_fem_service.cc)
       target_link_libraries(test_local_fem_service fem_ui_local_service)
       target_compile_definitions(test_local_fem_service PRIVATE
