@@ -9,6 +9,7 @@ add_library(fem_solvers
   solvers/heat_transfer.cc
   solvers/linear_elasticity.cc
   solvers/magnetostatics.cc
+  solvers/maxwell.cc
   solvers/modal_analysis.cc
   solvers/stokes.cc
 )
