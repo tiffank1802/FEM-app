@@ -226,6 +226,14 @@ if(FEM_WITH_DEALII)
         PROPERTIES LABELS "cfd" TIMEOUT 600
       )
 
+      add_executable(test_fsi tests/test_fsi.cc)
+      target_link_libraries(test_fsi fem_solvers)
+      deal_ii_setup_target(test_fsi)
+      add_test(NAME solvers.fsi COMMAND test_fsi)
+      set_tests_properties(solvers.fsi
+        PROPERTIES LABELS "fsi" TIMEOUT 600
+      )
+
       add_executable(test_topology_optimization tests/test_topology_optimization.cc)
       target_link_libraries(test_topology_optimization fem_optimization)
       deal_ii_setup_target(test_topology_optimization)
