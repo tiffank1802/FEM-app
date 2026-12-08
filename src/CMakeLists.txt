@@ -12,6 +12,7 @@ deal_ii_setup_target(fem_optimization)
 
 add_library(fem_solvers
   solvers/acoustics.cc
+  solvers/conjugate_heat_transfer.cc
   solvers/fsi.cc
   solvers/heat_transfer.cc
   solvers/linear_elasticity.cc
