@@ -3,7 +3,7 @@
   "name": "FEM modules",
   "version": "0.1.0",
   "description": "Prepare finite-element studies from a SolidCraft design: exports STEP and writes study files the FEM sidecar solver picks up.",
-  "capabilities": ["commands@0.2"],
+  "capabilities": ["commands@0.2", "ui@0.1"],
   "runtime": {
     "module": "fem-modules.wasm",
     "entries": [
@@ -151,6 +151,36 @@
         ]
       }
     ],
+    "ui": {
+      "ui_version": 1,
+      "panels": [
+        {
+          "id": "fem-simulation",
+          "title": "Simulation",
+          "zones": ["right"],
+          "layout": {
+            "root": 0,
+            "nodes": [
+              {"widget": {"group": [1, 2, 3, 4]}},
+              {"widget": {"text": "FEM modules: 8 study types"}},
+              {"widget": {"toolbar": [
+                {"label": "Static structural", "entry": "static-structural"},
+                {"label": "Modal", "entry": "modal"},
+                {"label": "Thermal", "entry": "thermal"},
+                {"label": "Acoustics", "entry": "acoustics"},
+                {"label": "Electromagnetics", "entry": "electromagnetics"},
+                {"label": "CFD", "entry": "cfd"},
+                {"label": "Multiphysics", "entry": "multiphysics"},
+                {"label": "Optimization", "entry": "optimization"}
+              ]}},
+              {"widget": {"text": "Study files: fem-studies/<study>.step and fem-studies/<study>.study.json"}},
+              {"widget": {"text": "Status: ready. The FEM sidecar solves studies in the granted folder."}}
+            ]
+          }
+        }
+      ],
+      "workspaces": []
+    },
     "commands": ["file.export_step"],
     "limits": {"fuel": 10000000, "memory_mib": 64, "deadline_ms": 5000},
     "permissions": {

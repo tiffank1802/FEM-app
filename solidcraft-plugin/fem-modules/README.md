@@ -6,6 +6,10 @@ a study document into a folder the user has granted. The solve happens in the
 native FEM sidecar, never in the plugin (see
 [../../docs/solidcraft-integration.md](../../docs/solidcraft-integration.md)).
 
+It also declares a host-drawn **Simulation** panel (`ui@0.1`): SolidCraft draws
+the module buttons, the study file names and a short status in the right dock.
+The plugin ships no UI code; it only describes the panel as data.
+
 ## What an entry does
 
 1. Calls the app command `file.export_step` with
@@ -32,11 +36,37 @@ and solver parameters (`name=value; name=value` text), and a mesh path. The
 plugin's defaults apply when a field is absent, so a programmatic call may pass
 `{}`.
 
+## Simulation panel
+
+The manifest declares one panel in `runtime.ui` and the component exports
+`ui-provider.describe`, which returns the same declarations in the canonical
+ABI. The host compares the two at install: a panel the manifest does not list,
+or one that differs from it, is refused.
+
+| | |
+|---|---|
+| Id, title | `fem-simulation`, "Simulation" |
+| Zone | right dock |
+| UI version | 1 (the classic widget set; no `controls` tree) |
+| Content | a heading, one toolbar button per module, the study file names, a status line |
+
+The toolbar buttons run their entry with the entry's default inputs - the same
+work the ribbon command does after its dialog. The panel is static: it reads no
+design data and keeps no state, because a plugin entry is a one-shot call.
+
+The manifest schema of a given SolidCraft release can be newer than the `ui`
+interface its runtime executes. SolidCraft CLI 0.57.0 accepts
+`initially_visible` and a `controls` widget in `plugin.json`, but the runtime
+`panel-spec` it converts `describe` into has four fields and its widget set has
+`progress` instead of `controls`; declaring the newer fields makes every call
+fail with `expected record of 4 fields, found 5 fields`. This package follows
+the runtime interface, which is the one that runs.
+
 ## Permissions
 
 The manifest asks for the minimum this needs:
 
-- capability `commands@0.2` (the WIT command world);
+- capabilities `commands@0.2` (the WIT command world) and `ui@0.1` (the panel);
 - command group `file`, for `file.export_step`;
 - one folder grant, `fem-studies`, read and write.
 
@@ -54,7 +84,10 @@ The script builds with **nightly** Rust (the guest is `no_std` + `alloc` and use
 the unstable `alloc_error_handler` attribute) and needs `wasm-component-ld`
 (`lib/rustlib/<host>/bin`, Rust 1.82 or newer) plus the vendored
 [`craft:plugin@0.2.0` WIT](wit/plugin.wit), copied verbatim from the SolidCraft
-repository (`crates/craft-plugin/wit/plugin.wit`). If the
+repository (`crates/craft-plugin/wit/plugin.wit`). The WIT file declares many
+worlds, while `wasm-component-ld` takes exactly one: `scripts/single-world.py`
+writes the `panel-plugin` world (with its `include command-plugin` expanded) to
+the target folder before linking. If the
 `wasm32-unknown-unknown` standard library is installed, it uses it; otherwise it
 builds `core`, `alloc` and `panic_abort` from the `rust-src` component with
 nightly `-Zbuild-std`, using stub crates for the sysroot's unused registry
@@ -78,7 +111,9 @@ solidcraft-cli plugin test fem-modules
 `plugin check` validates the manifest, permissions and the component's WIT
 world. `plugin test` installs the package in a scratch folder and runs the
 cases in [`tests/`](tests/) on the real host: each case exports the box design
-and checks the written study file. Both commands need the SolidCraft CLI.
+and checks the written study file, and the install converts the panel's
+`describe` result and compares it with the manifest. Both commands need the
+SolidCraft CLI.
 
 ## Install
 

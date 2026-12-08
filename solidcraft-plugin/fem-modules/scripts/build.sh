@@ -36,11 +36,11 @@ fi
 
 mkdir -p "$CARGO_TARGET_DIR/link"
 ln -sf "$rust_lld" "$CARGO_TARGET_DIR/link/wasm-ld"
-python3 scripts/single-world.py wit/plugin.wit "$CARGO_TARGET_DIR/command-plugin.wit"
+python3 scripts/single-world.py wit/plugin.wit "$CARGO_TARGET_DIR/panel-plugin.wit" panel-plugin
 
 flags="-C link-arg=--wasm-ld-path=$CARGO_TARGET_DIR/link/wasm-ld"
 flags="$flags -C link-arg=--wasi-adapter=none"
-flags="$flags -C link-arg=--component-type=$CARGO_TARGET_DIR/command-plugin.wit"
+flags="$flags -C link-arg=--component-type=$CARGO_TARGET_DIR/panel-plugin.wit"
 export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_LINKER="$wasm_component_ld"
 export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="$flags"
 

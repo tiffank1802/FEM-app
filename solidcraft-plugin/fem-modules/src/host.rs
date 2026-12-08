@@ -134,12 +134,26 @@ fn write_u32(bytes: &mut [u8], offset: usize, value: u32) {
 
 /// Hand a `String` to the host by leaking its buffer; the instance ends after
 /// the call, so the host reads it before anything could free it.
-fn leak_string(text: String) -> (u32, u32) {
+pub fn leak_string(text: String) -> (u32, u32) {
     let mut bytes = text.into_bytes();
     let pointer = bytes.as_mut_ptr() as u32;
     let length = bytes.len() as u32;
     core::mem::forget(bytes);
     (pointer, length)
+}
+
+/// Copy `bytes` into a fresh guest allocation aligned to `align` and return
+/// its address. The host reads lists and strings through such pointers; the
+/// bump allocator never reuses memory, so the copy outlives the call.
+pub fn allocate_bytes(bytes: &[u8], align: usize) -> u32 {
+    unsafe {
+        let layout = Layout::from_size_align_unchecked(bytes.len().max(1), align);
+        let area = ALLOCATOR.alloc(layout);
+        if !bytes.is_empty() {
+            ptr::copy_nonoverlapping(bytes.as_ptr(), area, bytes.len());
+        }
+        area as u32
+    }
 }
 
 /// Allocate a zeroed return area of `RETURN_AREA_BYTES`.
@@ -353,6 +367,39 @@ pub fn cancelled() -> bool {
 // Export
 // ---------------------------------------------------------------------------
 
+/// Write the `plugin-error` payload of `error` at the payload offset.
+fn write_error_payload(bytes: &mut [u8], error: PluginError) {
+    bytes[PAYLOAD_OFFSET] = error.case();
+    match error {
+        PluginError::PermissionDenied(text)
+        | PluginError::LimitExceeded(text)
+        | PluginError::Trap(text)
+        | PluginError::Unsupported(text) => {
+            let (pointer, length) = leak_string(text);
+            write_u32(bytes, PAYLOAD_OFFSET + PAYLOAD_OFFSET, pointer);
+            write_u32(bytes, PAYLOAD_OFFSET + PAYLOAD_OFFSET + 4, length);
+        }
+        PluginError::CommandFailed { command, reason } => {
+            let (command_ptr, command_len) = leak_string(command);
+            let (reason_ptr, reason_len) = leak_string(reason);
+            write_u32(bytes, PAYLOAD_OFFSET + PAYLOAD_OFFSET, command_ptr);
+            write_u32(bytes, PAYLOAD_OFFSET + PAYLOAD_OFFSET + 4, command_len);
+            write_u32(bytes, PAYLOAD_OFFSET + PAYLOAD_OFFSET + 8, reason_ptr);
+            write_u32(bytes, PAYLOAD_OFFSET + PAYLOAD_OFFSET + 12, reason_len);
+        }
+        PluginError::InvalidManifest { field, reason }
+        | PluginError::InvalidInput { field, reason } => {
+            let (field_ptr, field_len) = leak_string(field);
+            let (reason_ptr, reason_len) = leak_string(reason);
+            write_u32(bytes, PAYLOAD_OFFSET + PAYLOAD_OFFSET, field_ptr);
+            write_u32(bytes, PAYLOAD_OFFSET + PAYLOAD_OFFSET + 4, field_len);
+            write_u32(bytes, PAYLOAD_OFFSET + PAYLOAD_OFFSET + 8, reason_ptr);
+            write_u32(bytes, PAYLOAD_OFFSET + PAYLOAD_OFFSET + 12, reason_len);
+        }
+        PluginError::Cancelled => {}
+    }
+}
+
 /// Store `result` in a fresh return area and hand it to the host.
 pub fn finish(result: Result<String, PluginError>) -> *mut u8 {
     let area = allocate_return_area();
@@ -360,11 +407,6 @@ pub fn finish(result: Result<String, PluginError>) -> *mut u8 {
         match result {
             Ok(text) => {
                 let (pointer, length) = leak_string(text);
-                write_u32(
-                    core::slice::from_raw_parts_mut(area, RETURN_AREA_BYTES),
-                    0,
-                    0,
-                );
                 let bytes = core::slice::from_raw_parts_mut(area, RETURN_AREA_BYTES);
                 write_u32(bytes, PAYLOAD_OFFSET, pointer);
                 write_u32(bytes, PAYLOAD_OFFSET + 4, length);
@@ -372,37 +414,20 @@ pub fn finish(result: Result<String, PluginError>) -> *mut u8 {
             Err(error) => {
                 let bytes = core::slice::from_raw_parts_mut(area, RETURN_AREA_BYTES);
                 bytes[0] = 1;
-                bytes[PAYLOAD_OFFSET] = error.case();
-                match error {
-                    PluginError::PermissionDenied(text)
-                    | PluginError::LimitExceeded(text)
-                    | PluginError::Trap(text)
-                    | PluginError::Unsupported(text) => {
-                        let (pointer, length) = leak_string(text);
-                        write_u32(bytes, PAYLOAD_OFFSET + PAYLOAD_OFFSET, pointer);
-                        write_u32(bytes, PAYLOAD_OFFSET + PAYLOAD_OFFSET + 4, length);
-                    }
-                    PluginError::CommandFailed { command, reason } => {
-                        let (command_ptr, command_len) = leak_string(command);
-                        let (reason_ptr, reason_len) = leak_string(reason);
-                        write_u32(bytes, PAYLOAD_OFFSET + PAYLOAD_OFFSET, command_ptr);
-                        write_u32(bytes, PAYLOAD_OFFSET + PAYLOAD_OFFSET + 4, command_len);
-                        write_u32(bytes, PAYLOAD_OFFSET + PAYLOAD_OFFSET + 8, reason_ptr);
-                        write_u32(bytes, PAYLOAD_OFFSET + PAYLOAD_OFFSET + 12, reason_len);
-                    }
-                    PluginError::InvalidManifest { field, reason }
-                    | PluginError::InvalidInput { field, reason } => {
-                        let (field_ptr, field_len) = leak_string(field);
-                        let (reason_ptr, reason_len) = leak_string(reason);
-                        write_u32(bytes, PAYLOAD_OFFSET + PAYLOAD_OFFSET, field_ptr);
-                        write_u32(bytes, PAYLOAD_OFFSET + PAYLOAD_OFFSET + 4, field_len);
-                        write_u32(bytes, PAYLOAD_OFFSET + PAYLOAD_OFFSET + 8, reason_ptr);
-                        write_u32(bytes, PAYLOAD_OFFSET + PAYLOAD_OFFSET + 12, reason_len);
-                    }
-                    PluginError::Cancelled => {}
-                }
+                write_error_payload(bytes, error);
             }
         }
+    }
+    area
+}
+
+/// Store `result<_, plugin-error>` in a fresh return area.
+pub fn finish_unit(result: Result<(), PluginError>) -> *mut u8 {
+    let area = allocate_return_area();
+    if let Err(error) = result {
+        let bytes = unsafe { core::slice::from_raw_parts_mut(area, RETURN_AREA_BYTES) };
+        bytes[0] = 1;
+        write_error_payload(bytes, error);
     }
     area
 }

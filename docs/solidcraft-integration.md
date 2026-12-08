@@ -28,7 +28,10 @@ SolidCraft's plugin runtime executes **WebAssembly components** against
 `plugin.json` and the component. The runtime is deliberately narrow:
 
 - The component world is `commands@0.2`: the app's command surface, log,
-  progress/cancel, file grants, clock and the exported `entry.execute`.
+  progress/cancel, file grants, clock and the exported `entry.execute`. A
+  plugin that also declares `ui@0.1` is in the `panel-plugin` world: the same
+  command world plus the host-drawn `ui` interface and the exported
+  `ui-provider` (`describe`, `on-event`, `on-enter`, `on-exit`).
 - A plugin may call **exact command ids** listed in its manifest. There are no
   wildcards. Commands that reach past the open design belong to groups
   (`file`, `doc`, `app`, `plugin`); each group is refused unless the manifest
@@ -42,11 +45,15 @@ SolidCraft's plugin runtime executes **WebAssembly components** against
   budget discards the whole transaction, including files staged for writing.
 
 The `fem-modules` package ([`solidcraft-plugin/fem-modules`](../solidcraft-plugin/fem-modules))
-declares the capability `commands@0.2`, the command group `file`, one folder
-grant `fem-studies` (read and write), and the single app command
+declares the capabilities `commands@0.2` and `ui@0.1`, the command group `file`,
+one folder grant `fem-studies` (read and write), and the single app command
 `file.export_step`. Its eight entries are placed in one **FEM** ribbon group on
 the Model tab; SolidCraft draws the buttons, the input dialog and the plugin
-badge, and ships no plugin UI code.
+badge, and ships no plugin UI code. It also declares one host-drawn
+**Simulation** panel in the right dock (`fem-simulation`, UI version 1): a
+toolbar with one button per module, the study file names and a status line. The
+manifest's `runtime.ui` declarations are what the approval screen shows;
+`ui-provider.describe` returns the same data and the host refuses a mismatch.
 
 A plugin entry's effect is `edit` (the default) because writing files is an
 external change; a `read` entry may not call `files.write-file` at all.
@@ -126,7 +133,9 @@ small, because the sandbox gives it no way to do more:
 - It cannot execute the solver (no process API).
 - It cannot wait for or display solver results (one-shot invocation, no
   background execution; the panel/listener capabilities are for UI updates,
-  not for starting jobs).
+  not for starting jobs). The Simulation panel is static for the same reason:
+  it lists the modules and their file convention, but a call cannot observe a
+  running solve.
 - It cannot read the results back into the design without another command
   surface (importing a mesh or field would be a separate plugin with `file`
   grants, and SolidCraft's plugin surface has no viewport overlay for fields).
@@ -155,6 +164,8 @@ need one of:
 What does *not* need a fork: a host-drawn **Simulation panel** (`ui@0.1`) that
 lists studies and shows their status, and the menu/ribbon entries this package
 already provides. Those are plugin capabilities; starting the solver is not.
+This package now declares that panel (`fem-simulation`): the host draws it and
+its module buttons run the same entries as the ribbon.
 
 ## Validation
 
@@ -167,28 +178,36 @@ entry   fem-modules.static-structural (command; fields: boundary_conditions, mat
 ... (one line per entry)
 
 $ solidcraft-cli plugin test fem-modules
-pass  acoustics, 212 ms
-pass  cfd, 41 ms
-pass  electromagnetics, 41 ms
-pass  modal, 38 ms
-pass  multiphysics, 40 ms
-pass  optimization, 38 ms
-pass  static-structural, 40 ms
+pass  acoustics, 224 ms
+pass  cfd, 40 ms
+pass  electromagnetics, 40 ms
+pass  modal, 40 ms
+pass  multiphysics, 38 ms
+pass  optimization, 39 ms
+pass  static-structural, 39 ms
 pass  thermal, 38 ms
 fem-modules 0.1.0: 8 passed, 0 failed, 0 skipped
 ```
 
 `plugin check` validates the manifest, permissions, limits and the component's
-WIT world and version. `plugin test` installs the package in a scratch folder
-and executes every entry on the real host with its real limits: each case
-exports a box design to STEP and checks the written study file. The study JSON
-was also read back with the workbench's C++ `fem::study_from_json`, which
-accepted it and re-serialised the same document.
+WIT world and version. `plugin test` installs the package in a scratch folder -
+which converts the panel's `describe` result and compares it with the manifest's
+declarations - and executes every entry on the real host with its real limits:
+each case exports a box design to STEP and checks the written study file. The
+study JSON was also read back with the workbench's C++ `fem::study_from_json`,
+which accepted it and re-serialised the same document.
 
 Known limits of this integration:
 
 - The plugin exports STEP only; the sidecar does the meshing. A study that
   needs a hand-made mesh can pass its relative path in `mesh_path`.
 - The plugin's fields are free-text parameter maps, not a typed per-module
-  form; a richer panel would use `ui@0.1`.
+  form; the Simulation panel lists the modules but does not edit their inputs.
+- The panel is static: the runtime gives a plugin no solver process to watch,
+  so it shows the file convention and a ready status, not live job state.
+- The manifest schema of SolidCraft 0.57.0 accepts `initially_visible` and a
+  `controls` widget, but the runtime `ui` interface it executes is the older
+  four-field `panel-spec` with a `progress` widget. Declaring the newer shape
+  makes every plugin call fail (`expected record of 4 fields, found 5 fields`),
+  so the package follows the runtime interface.
 - The sidecar is not in this repository; only the handoff and its contract are.
