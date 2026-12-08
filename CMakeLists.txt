@@ -209,6 +209,14 @@ if(FEM_WITH_DEALII)
       set_tests_properties(solvers.magnetostatics
         PROPERTIES LABELS "electromagnetics" TIMEOUT 600
       )
+
+      add_executable(test_stokes tests/test_stokes.cc)
+      target_link_libraries(test_stokes fem_solvers)
+      deal_ii_setup_target(test_stokes)
+      add_test(NAME solvers.stokes COMMAND test_stokes)
+      set_tests_properties(solvers.stokes
+        PROPERTIES LABELS "cfd" TIMEOUT 600
+      )
       # Structural verification cases: tension patch test (exact linear
       # solution) and Lame cylinder convergence study. See
       # tests/verification/structural/README.md.
