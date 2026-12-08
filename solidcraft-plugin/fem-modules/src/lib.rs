@@ -19,6 +19,7 @@ extern crate alloc;
 mod host;
 mod json;
 mod study;
+mod ui;
 
 use alloc::collections::BTreeMap;
 use alloc::format;
@@ -253,6 +254,49 @@ pub extern "C" fn execute(
     let entry = host::exported_string(entry_ptr, entry_len);
     let params = host::exported_string(params_ptr, params_len);
     host::finish(run(&entry, &params))
+}
+
+// The `ui-provider` exports the host calls for the Simulation panel. The panel
+// is static, so `describe` builds the declarations and the event hooks accept
+// everything: the widgets the panel declares (text and buttons) either have no
+// action or run their entry themselves.
+//
+// `on-event` takes `ui-event` flattened: two string pairs, the event case, two
+// more string pairs, `option<string>` row and `option<value>` (a case, an i64
+// and an i32 after joining the value variant's cases). It returns a pointer to
+// its return area, as `execute` does.
+
+#[export_name = "craft:plugin/ui-provider@0.2.0#describe"]
+pub extern "C" fn describe() -> *mut u8 {
+    ui::declarations()
+}
+
+#[export_name = "craft:plugin/ui-provider@0.2.0#on-event"]
+pub extern "C" fn on_event(
+    _panel_ptr: i32,
+    _panel_len: i32,
+    _event: i32,
+    _path_ptr: i32,
+    _path_len: i32,
+    _row_case: i32,
+    _row_ptr: i32,
+    _row_len: i32,
+    _value_case: i32,
+    _value_case_inner: i32,
+    _value_number: i64,
+    _value_text_len: i32,
+) -> *mut u8 {
+    host::finish_unit(Ok(()))
+}
+
+#[export_name = "craft:plugin/ui-provider@0.2.0#on-enter"]
+pub extern "C" fn on_enter(_workspace_ptr: *const u8, _workspace_len: usize) -> *mut u8 {
+    host::finish_unit(Ok(()))
+}
+
+#[export_name = "craft:plugin/ui-provider@0.2.0#on-exit"]
+pub extern "C" fn on_exit(_workspace_ptr: *const u8, _workspace_len: usize) -> *mut u8 {
+    host::finish_unit(Ok(()))
 }
 
 #[panic_handler]
