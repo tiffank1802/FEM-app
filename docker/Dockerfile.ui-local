@@ -1,0 +1,51 @@
+# Draft combined build environment for the `fem_ui_local` target.
+#
+# The UI needs Slint and the solver needs deal.II, and no stock environment has
+# both: dealii/dealii ships the solver without Slint, while developer machines
+# install Slint natively without deal.II. This image starts from dealii/dealii
+# and adds the Rust toolchain that Slint's FetchContent build needs.
+#
+# Slint is not baked into the image: configure with FEM_WITH_DEALII=ON and
+# without a native Slint package, and ui/CMakeLists.txt falls back to
+# FetchContent (api/cpp) and builds Slint with Rust.
+#
+# Usage, from the repository root:
+#   docker build -f docker/Dockerfile.ui-local -t fem-ui-local .
+#   docker run --rm -v "$PWD:/work" -w /work fem-ui-local bash -lc '
+#     cmake -S . -B build-ui-local -G Ninja \
+#       -DFEM_REQUIRE_DEALII=ON -DCMAKE_BUILD_TYPE=Release &&
+#     cmake --build build-ui-local --target fem_ui_local --parallel 4'
+#
+# DRAFT: this image has never been built end to end. The package list covers
+# the known Rust and font dependencies of Slint on Linux; the X11/Wayland
+# packages may need adjusting on the first real build.
+FROM dealii/dealii:latest
+
+# Slint's C++ build compiles its Rust runtime through Corrosion/cargo, so the
+# image needs Rust in addition to the C++ toolchain already in the deal.II
+# image. The font and windowing libraries are Slint's Linux build/runtime
+# dependencies.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ca-certificates \
+      curl \
+      git \
+      ninja-build \
+      pkg-config \
+      libfontconfig1-dev \
+      libfreetype-dev \
+      libxkbcommon-dev \
+      libwayland-dev \
+      libx11-xcb-dev \
+ && rm -rf /var/lib/apt/lists/*
+
+ENV RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    PATH=/usr/local/cargo/bin:$PATH
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+      | sh -s -- -y --profile minimal \
+ && rustc --version \
+ && cargo --version
+
+WORKDIR /work
+CMD ["/bin/bash"]

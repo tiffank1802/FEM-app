@@ -1,12 +1,13 @@
+#include "fem_service_factory.h"
 #include "fem_ui.h"
 #include "job_runner.h"
-#include "stub_fem_service.h"
 
 #include <fem/modules/module_catalog.h>
 
 #include <slint.h>
 
 #include <iostream>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -36,12 +37,14 @@ std::shared_ptr<slint::VectorModel<WorkflowStep>> steps_model(const fem::ModuleI
 } // namespace
 
 int main() {
-  auto window = MainWindow::create();
+  // The UI only depends on FemService; the factory compiled next to this file
+  // picks the backend: the stub in fem_ui, LocalFemService in fem_ui_local.
+  // Declared before the window so the service outlives the callbacks that
+  // capture its raw pointer.
+  const std::unique_ptr<FemService> service = make_fem_service();
+  FemService *const fem = service.get();
 
-  // The UI only depends on FemService; swap the stub for a deal.II-backed
-  // implementation once the solver worktree lands (docs/adr/0004-slint-ui.md).
-  StubFemService stub;
-  FemService *const fem = &stub;
+  auto window = MainWindow::create();
   const std::string step_path = "fixtures/cad/plate.step";
   const auto &modules = fem::module_catalog();
 

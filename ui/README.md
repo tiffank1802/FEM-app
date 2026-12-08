@@ -18,6 +18,9 @@ ui/
     status_bar.slint        status and backend
     tool_button.slint       flat toolbar button
   fem_service.h             backend interface, no deal.II dependency
+  fem_service_factory.h     make_fem_service() seam between main.cc and a backend
+  fem_service_factory_stub.cc   stub factory compiled into fem_ui
+  fem_service_factory_local.cc  deal.II factory compiled into fem_ui_local
   stub_fem_service.h/.cc    status-only backend used until the solver lands
   local_fem_service.h/.cc   deal.II-backed backend (mesh metadata + linear elasticity)
   job_runner.h/.cc          worker thread + UI-thread completion posting
@@ -42,6 +45,10 @@ cmake --build build --target fem_ui --parallel
 ./build/ui/fem_ui
 ```
 
+`fem_ui` is the stub build: Slint only, no deal.II. The `fem_ui_local`
+executable (real solver) is only generated when both Slint and deal.II are
+found; see "Combined Slint + deal.II build" below.
+
 Tests (contracts plus the stub service):
 
 ```sh
@@ -63,26 +70,48 @@ up to 1.19 apply and the compiler stops asking which edition to use.
 `status()`. The interface has no deal.II dependency, which keeps the UI
 buildable without the solver.
 
-Today it is backed by `StubFemService`, which only updates the status bar; the
-Open STEP, Mesh and Run buttons therefore report what they would do. Calls are
-synchronous, so the service must return quickly; the real solver moves to a
-worker thread and reports progress, as described in
+The concrete backend is chosen by `make_fem_service()`
+(`ui/fem_service_factory.h`), not hard-coded in `main.cc`. Each executable
+compiles exactly one factory source next to `main.cc`, so the same UI code runs
+on every backend:
+
+- `fem_ui` compiles `fem_service_factory_stub.cc` and gets `StubFemService`,
+  which only updates the status bar; the Open STEP, Mesh and Run buttons
+  therefore report what they would do.
+- `fem_ui_local` compiles `fem_service_factory_local.cc` and gets
+  `LocalFemService` (`ui/local_fem_service.h`), the deal.II-backed
+  implementation: it checks the mesh file, reports its Gmsh metadata through
+  `fem::read_msh_meta`, and solves the plate with `fem::LinearElasticity<3>`
+  (fixed bottom, 100 MPa traction on top). STEP tessellation and the real Gmsh
+  invocation are documented follow-ups; until then the service reads an
+  existing `.msh` file and says so in the status message.
+
+Calls are synchronous, so the service must return quickly; the solver runs on
+a `JobRunner` worker thread and reports progress, as described in
 `docs/adr/0004-slint-ui.md`.
 
-`LocalFemService` (`ui/local_fem_service.h`) is the deal.II-backed
-implementation: it checks the mesh file, reports its Gmsh metadata through
-`fem::read_msh_meta`, and solves the plate with `fem::LinearElasticity<3>`
-(fixed bottom, 100 MPa traction on top). STEP tessellation and the real Gmsh
-invocation are documented follow-ups; until then the service reads an existing
-`.msh` file and says so in the status message. It is built as the
-`fem_ui_local_service` library from the deal.II block of the root
-`CMakeLists.txt`, with `tests/test_local_fem_service.cc` (label `ui`).
+`ui/CMakeLists.txt` compiles the Slint sources once into the `fem_ui_views`
+library, which both executables link. `LocalFemService` itself is built as
+`fem_ui_local_service` by the deal.II block of the root `CMakeLists.txt`, with
+`tests/test_local_fem_service.cc` (label `ui`); the container path
+(`scripts/dealii-container.sh`) still tests it without Slint.
 
-Linking it into the Slint executable is the remaining step: the final
-`fem_ui_local` executable needs an environment that has both Slint and deal.II,
-which is not available yet. Until then `fem_ui` keeps using the stub, and the
-service is built and tested through the deal.II container
-(`scripts/dealii-container.sh`).
+### Combined Slint + deal.II build
+
+`fem_ui_local` needs both toolchains in one environment. No stock environment
+has them: the deal.II Docker image does not contain Slint, and on macOS Slint
+is installed natively (Homebrew) while deal.II is only available in Docker.
+`ui/CMakeLists.txt` therefore adds the `fem_ui_local` target only when the
+`fem_ui_local_service` target from the deal.II block exists and Slint has been
+found or fetched.
+
+`docker/Dockerfile.ui-local` is a draft image for that environment: it starts
+from `dealii/dealii` and adds a Rust toolchain, so the existing `FetchContent`
+fallback in `ui/CMakeLists.txt` can build Slint from source. **The combined
+build is untested**: the image has never been built end to end and the
+`fem_ui_local` link has not been run with real deal.II, because both take very
+long. The native stub build and its tests are the tested path; treat the draft
+as a starting point and expect package or version tweaks on the first run.
 
 ## Background jobs
 
