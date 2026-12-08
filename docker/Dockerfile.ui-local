@@ -21,6 +21,9 @@
 # packages may need adjusting on the first real build.
 FROM dealii/dealii:latest
 
+# The deal.II image runs as a non-root user; package installation needs root.
+USER root
+
 # Slint's C++ build compiles its Rust runtime through Corrosion/cargo, so the
 # image needs Rust in addition to the C++ toolchain already in the deal.II
 # image. The font and windowing libraries are Slint's Linux build/runtime
