@@ -24,6 +24,7 @@ if(NOT Slint_FOUND)
     Slint
     GIT_REPOSITORY https://github.com/slint-ui/slint.git
     GIT_TAG release/1
+    GIT_SHALLOW TRUE
     SOURCE_SUBDIR api/cpp
   )
   FetchContent_MakeAvailable(Slint)
@@ -80,7 +81,7 @@ endif()
 # so fem_ui_local stays a native target.
 if(NOT EMSCRIPTEN AND TARGET fem_ui_local_service)
   add_executable(fem_ui_local main.cc fem_service_factory_local.cc)
-  target_link_libraries(fem_ui_local PRIVATE
+  target_link_libraries(fem_ui_local
     fem_ui_views
     fem_ui_service
     fem_ui_local_service
