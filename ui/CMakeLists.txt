@@ -28,6 +28,19 @@ if(NOT Slint_FOUND)
     SOURCE_SUBDIR api/cpp
   )
   FetchContent_MakeAvailable(Slint)
+
+  # The in-tree Slint CMake only defines the Slint::slint-compiler target and
+  # slint_target_sources() when it builds the compiler itself. With an external
+  # compiler (the native slint-compiler found above) it expects the installed
+  # package config to provide both. Mirror that for the fetched sources so the
+  # web build can reuse the native compiler instead of cross-building one.
+  if(EMSCRIPTEN AND SLINT_COMPILER AND NOT TARGET Slint::slint-compiler)
+    add_executable(Slint::slint-compiler IMPORTED GLOBAL)
+    set_target_properties(Slint::slint-compiler PROPERTIES
+      IMPORTED_LOCATION "${SLINT_COMPILER}"
+    )
+    include("${slint_SOURCE_DIR}/api/cpp/cmake/SlintMacro.cmake")
+  endif()
 endif()
 
 # The Slint sources compile once into a library shared by every UI executable;
@@ -40,6 +53,8 @@ add_library(fem_ui_service STATIC
   fem_service.h
   stub_fem_service.cc
   stub_fem_service.h
+  remote_fem_service.cc
+  remote_fem_service.h
 )
 target_include_directories(fem_ui_service PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
@@ -52,9 +67,15 @@ add_library(fem_ui_jobs STATIC
 target_include_directories(fem_ui_jobs PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(fem_ui_jobs PUBLIC Slint::Slint)
 
-# Stub executable: Slint only, no deal.II. The factory source next to main.cc
-# selects StubFemService; see fem_service_factory.h.
-add_executable(fem_ui main.cc fem_service_factory_stub.cc)
+# Slint-only executable, no deal.II. The factory source next to main.cc picks
+# the backend: StubFemService on desktop, RemoteFemService in the web build
+# (see fem_service_factory.h).
+add_executable(fem_ui main.cc)
+if(EMSCRIPTEN)
+  target_sources(fem_ui PRIVATE fem_service_factory_web.cc)
+else()
+  target_sources(fem_ui PRIVATE fem_service_factory_stub.cc)
+endif()
 target_link_libraries(fem_ui PRIVATE
   fem_ui_views
   fem_ui_service
@@ -96,6 +117,11 @@ if(BUILD_TESTING)
   target_link_libraries(test_stub_fem_service PRIVATE fem_ui_service fem_modules)
   add_test(NAME ui.stub_fem_service COMMAND test_stub_fem_service)
   set_tests_properties(ui.stub_fem_service PROPERTIES LABELS "ui")
+
+  add_executable(test_remote_fem_service test_remote_fem_service.cc)
+  target_link_libraries(test_remote_fem_service PRIVATE fem_ui_service fem_modules)
+  add_test(NAME ui.remote_fem_service COMMAND test_remote_fem_service)
+  set_tests_properties(ui.remote_fem_service PROPERTIES LABELS "ui")
 
   add_executable(test_job_runner ${PROJECT_SOURCE_DIR}/tests/test_job_runner.cc)
   target_link_libraries(test_job_runner PRIVATE fem_ui_jobs)

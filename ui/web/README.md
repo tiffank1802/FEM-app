@@ -4,38 +4,53 @@ The Slint UI can be cross-compiled to WebAssembly with Emscripten and served as
 a static page. The `.slint` files and `main.cc` are shared with the desktop
 build; only the toolchain and the service implementation differ.
 
-This target is **not validated yet**: Emscripten is not installed on the
-development machines, so `FEM_BUILD_WEB` defaults to `OFF` and the desktop
-build is unaffected. The steps below follow the Slint 1.19 documentation for
-C++ on the web.
+Verified with Emscripten 7.0.2 (Homebrew), Rust 1.97.1, CMake 4.5 and Slint
+1.19.1 built from source: `fem_ui.js` and `fem_ui.wasm` are produced and served.
+The page has not been opened in a browser from this environment (no browser was
+available), so rendering is untested; the build and the asset serving are.
 
 ## Prerequisites
 
 - [Emscripten SDK](https://emscripten.org/docs/getting_started/downloads.html)
   (`emcmake` and `emcc` on `PATH`).
-- Rust with the Emscripten target: `rustup target add wasm32-unknown-emscripten`.
+- Rust with the Emscripten target:
+
+  ```sh
+  rustup target add wasm32-unknown-emscripten
+  ```
+
   Slint is built from source for Wasm; a prebuilt native Slint is not usable.
-- CMake 3.21 or newer, optionally Ninja.
+- CMake 3.21 or newer. Ninja is optional: use any generator you have.
 
 Homebrew's `slint-cpp` package ships native libraries only. When the toolchain
 is Emscripten, `ui/CMakeLists.txt` skips `find_package(Slint)` and uses the
 `FetchContent` fallback, which compiles Slint for `wasm32-unknown-emscripten`.
+The native `slint-compiler` (Homebrew, same 1.19.1 release) is reused to compile
+the `.slint` files, so the fetched tree does not also cross-build a compiler.
 
 ## Build
 
+From the repository root:
+
 ```sh
-emcmake cmake -S . -B build-web -GNinja \
+emcmake cmake -S . -B build-web -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DFEM_WITH_DEALII=OFF \
   -DFEM_BUILD_WEB=ON
 cmake --build build-web --target fem_ui
 ```
 
+Without Ninja, drop `-G Ninja` (the default Makefiles generator works too).
+
+The first build takes several minutes: Cargo compiles Slint and its
+dependencies for `wasm32-unknown-emscripten` (about 6 minutes on an M-series
+Mac). Later builds are incremental.
+
 With `-DFEM_BUILD_WEB=ON` but a native compiler, configuration stops with an
 error instead of producing a broken binary. Do not pass `-fexceptions` or
-`-fwasm-exceptions`: Slint's `run()` hands control to the browser through a
-JavaScript exception, and C++ destructors would then tear the window down on
-the way out.
+`-fwasm-exceptions` yourself: Slint adds `-fwasm-exceptions`, and `run()` hands
+control to the browser through a JavaScript exception, so C++ destructors must
+not tear the window down on the way out.
 
 ## Run
 
@@ -44,22 +59,39 @@ The build writes `fem_ui.js`, `fem_ui.wasm` and a copy of `index.html` to
 
 ```sh
 python3 -m http.server -d build-web/ui 8000
-# open http://localhost:8000/
 ```
 
-`index.html` provides the `<canvas id="canvas">` that Slint renders into and
-loads `fem_ui.js`. Override the renderer (default: FemtoVG on WebGL 2) with the
-software renderer by adding `ENV.SLINT_BACKEND = "emscripten-software"` to the
-module's `preRun` hook, or drop FemtoVG from the build with
+Then open <http://localhost:8000/>. `index.html` provides the
+`<canvas id="canvas">` that Slint renders into and loads `fem_ui.js`.
+
+A quick check without a browser:
+
+```sh
+curl -sI http://localhost:8000/fem_ui.wasm   # 200, application/wasm
+```
+
+Override the renderer (default: FemtoVG on WebGL 2) with the software renderer
+by adding `ENV.SLINT_BACKEND = "emscripten-software"` to the module's `preRun`
+hook, or drop FemtoVG from the build with
 `-DSLINT_FEATURE_RENDERER_FEMTOVG=OFF`.
 
 ## Backend
 
-`main.cc` calls `run()`, which never returns in the browser, so the current
-`StubFemService` keeps working unchanged. The deal.II solver cannot run in a
-browser: a `RemoteFemService` that talks HTTP to a deal.II server replaces it
-(see `docs/adr/0004-slint-ui.md`). Until then the web build only demonstrates
-the shell.
+The web build compiles `fem_service_factory_web.cc`, which returns
+`RemoteFemService` (`ui/remote_fem_service.h`). It is a documented stub: the
+deal.II solver cannot run in a browser, so every solver or mesh call reports
+"Remote solver not configured" in the status bar until an HTTP service exists
+(see `docs/adr/0004-slint-ui.md`).
+
+The default Emscripten build has no pthreads, so `std::thread` cannot start.
+`JobRunner` detects that at compile time and runs submitted jobs inline on the
+caller, still posting the completion through `slint::invoke_from_event_loop`.
+Mesh and solver buttons therefore stay responsive, but a long job would block
+the UI thread; a threaded build (`-pthread`) additionally needs
+`SharedArrayBuffer`, i.e. a server that sends the
+`Cross-Origin-Opener-Policy: same-origin` and
+`Cross-Origin-Embedder-Policy: require-corp` headers, which
+`python3 -m http.server` does not.
 
 Known Slint-on-the-web limits: one window, no interpreter, no copy/paste or IME
 support, and no accessibility tree.

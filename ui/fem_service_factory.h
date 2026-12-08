@@ -11,6 +11,7 @@
 /// implementation next to main.cc:
 ///
 /// - `fem_ui` (stub, works without deal.II): fem_service_factory_stub.cc
+/// - `fem_ui` under Emscripten (web shell): fem_service_factory_web.cc
 /// - `fem_ui_local` (deal.II solver): fem_service_factory_local.cc
 ///
 /// Keeping the choice in the executable's sources instead of a library avoids

@@ -19,13 +19,16 @@ ui/
     tool_button.slint       flat toolbar button
   fem_service.h             backend interface, no deal.II dependency
   fem_service_factory.h     make_fem_service() seam between main.cc and a backend
-  fem_service_factory_stub.cc   stub factory compiled into fem_ui
+  fem_service_factory_stub.cc   stub factory compiled into fem_ui on desktop
+  fem_service_factory_web.cc    web factory compiled into fem_ui under Emscripten
   fem_service_factory_local.cc  deal.II factory compiled into fem_ui_local
   stub_fem_service.h/.cc    status-only backend used until the solver lands
+  remote_fem_service.h/.cc  web backend stub: reports "remote solver not configured"
   local_fem_service.h/.cc   deal.II-backed backend (mesh metadata + linear elasticity)
   job_runner.h/.cc          worker thread + UI-thread completion posting
   main.cc                   C++ entry point, wires callbacks to a FemService
   test_stub_fem_service.cc  contract test for the stub
+  test_remote_fem_service.cc  contract test for the web stub
   web/                      Emscripten page and build notes
 ```
 
@@ -85,6 +88,10 @@ on every backend:
   (fixed bottom, 100 MPa traction on top). STEP tessellation and the real Gmsh
   invocation are documented follow-ups; until then the service reads an
   existing `.msh` file and says so in the status message.
+- The web build of `fem_ui` (Emscripten) compiles
+  `fem_service_factory_web.cc` and gets `RemoteFemService`
+  (`ui/remote_fem_service.h`), a documented stub that reports "Remote solver
+  not configured" until an HTTP backend exists.
 
 Calls are synchronous, so the service must return quickly; the solver runs on
 a `JobRunner` worker thread and reports progress, as described in
@@ -128,6 +135,11 @@ time. Mesh and solver actions are submitted to it from `main.cc`:
 - `submit()` returns `false` instead of queueing a second job while one runs;
 - the destructor stops the worker and joins it. No thread is detached, and a
   running job is allowed to finish before shutdown.
+
+The default Emscripten build has no pthreads and `std::thread` cannot start
+there, so under Emscripten without `__EMSCRIPTEN_PTHREADS__` the runner skips
+the worker and runs jobs inline on the caller, still posting `on_finished`
+through the same `Post` function. The busy-flag contract above is unchanged.
 
 Open STEP stays synchronous on the UI thread because it is cheap, and it is
 ignored while a job is in flight so the worker never races with the UI for the
@@ -184,10 +196,8 @@ The coverage study is `docs/ansys-coverage.md`; the scope decision is
 
 ## Web build
 
-`FEM_BUILD_WEB` is `OFF` by default. It is a placeholder: Emscripten is not
-installed yet, so the target has never been built. Configuring with
-`-DFEM_BUILD_WEB=ON` and a native compiler stops with an explicit error rather
-than failing later at link time.
+`FEM_BUILD_WEB` is `OFF` by default. Configuring it with a native compiler stops
+with an explicit error rather than failing later at link time.
 
 ```sh
 emcmake cmake -S . -B build-web -GNinja \
@@ -197,5 +207,5 @@ cmake --build build-web --target fem_ui
 
 The build emits `fem_ui.js`, `fem_ui.wasm` and a copy of `web/index.html` into
 `build-web/ui/`. See `ui/web/README.md` for prerequisites (Emscripten SDK, the
-Rust `wasm32-unknown-emscripten` target) and for serving the page locally. The
-desktop target is the current deliverable; the remote service is the next step.
+Rust `wasm32-unknown-emscripten` target), the exact serving command and the
+known caveats.
