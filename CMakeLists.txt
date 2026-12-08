@@ -256,6 +256,14 @@ if(FEM_WITH_DEALII)
         PROPERTIES LABELS "fsi" TIMEOUT 600
       )
 
+      add_executable(test_cht tests/test_cht.cc)
+      target_link_libraries(test_cht fem_solvers)
+      deal_ii_setup_target(test_cht)
+      add_test(NAME solvers.cht COMMAND test_cht)
+      set_tests_properties(solvers.cht
+        PROPERTIES LABELS "cht" TIMEOUT 600
+      )
+
       add_executable(test_topology_optimization tests/test_topology_optimization.cc)
       target_link_libraries(test_topology_optimization fem_optimization)
       deal_ii_setup_target(test_topology_optimization)
