@@ -210,6 +210,14 @@ if(FEM_WITH_DEALII)
         PROPERTIES LABELS "electromagnetics" TIMEOUT 600
       )
 
+      add_executable(test_maxwell tests/test_maxwell.cc)
+      target_link_libraries(test_maxwell fem_solvers)
+      deal_ii_setup_target(test_maxwell)
+      add_test(NAME solvers.maxwell COMMAND test_maxwell)
+      set_tests_properties(solvers.maxwell
+        PROPERTIES LABELS "electromagnetics" TIMEOUT 600
+      )
+
       add_executable(test_stokes tests/test_stokes.cc)
       target_link_libraries(test_stokes fem_solvers)
       deal_ii_setup_target(test_stokes)
