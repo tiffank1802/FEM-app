@@ -201,6 +201,14 @@ if(FEM_WITH_DEALII)
       set_tests_properties(solvers.acoustics
         PROPERTIES LABELS "acoustics" TIMEOUT 600
       )
+
+      add_executable(test_magnetostatics tests/test_magnetostatics.cc)
+      target_link_libraries(test_magnetostatics fem_solvers)
+      deal_ii_setup_target(test_magnetostatics)
+      add_test(NAME solvers.magnetostatics COMMAND test_magnetostatics)
+      set_tests_properties(solvers.magnetostatics
+        PROPERTIES LABELS "electromagnetics" TIMEOUT 600
+      )
       # Structural verification cases: tension patch test (exact linear
       # solution) and Lame cylinder convergence study. See
       # tests/verification/structural/README.md.
