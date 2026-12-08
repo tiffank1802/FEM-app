@@ -18,6 +18,7 @@ add_library(fem_solvers
   solvers/magnetostatics.cc
   solvers/maxwell.cc
   solvers/modal_analysis.cc
+  solvers/plasticity.cc
   solvers/stokes.cc
 )
 target_link_libraries(fem_solvers fem_contracts fem_modules fem_io fem_materials)
