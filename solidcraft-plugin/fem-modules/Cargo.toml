@@ -1,0 +1,18 @@
+[package]
+name = "fem-modules"
+version = "0.1.0"
+edition = "2021"
+description = "SolidCraft plugin that prepares FEM studies for the sidecar solver"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+# One plugin invocation is short and memory is never reused across calls, so
+# size matters more than speed.
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1

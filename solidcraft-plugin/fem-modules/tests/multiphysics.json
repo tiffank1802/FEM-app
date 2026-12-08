@@ -1,0 +1,10 @@
+{
+  "entry": "multiphysics",
+  "description": "Exports the box as STEP and writes the multiphysics study document.",
+  "design": "box.sc",
+  "params": {"study_name": "multiphysics"},
+  "expect": {
+    "reply": {"result": {"module": "multiphysics", "status": "queued-for-fem-sidecar", "step": "multiphysics.step", "study": "multiphysics.study.json", "mesh": "multiphysics.msh"}},
+    "files": ["fem-studies/multiphysics.study.json"]
+  }
+}

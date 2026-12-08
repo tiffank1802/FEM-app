@@ -1,0 +1,10 @@
+{
+  "entry": "electromagnetics",
+  "description": "Exports the box as STEP and writes the electromagnetics study document.",
+  "design": "box.sc",
+  "params": {"study_name": "electromagnetics"},
+  "expect": {
+    "reply": {"result": {"module": "electromagnetics", "status": "queued-for-fem-sidecar", "step": "electromagnetics.step", "study": "electromagnetics.study.json", "mesh": "electromagnetics.msh"}},
+    "files": ["fem-studies/electromagnetics.study.json"]
+  }
+}

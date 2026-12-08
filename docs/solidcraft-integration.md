@@ -1,0 +1,194 @@
+# SolidCraft integration
+
+How the FEM workbench plugs into SolidCraft, where the boundary is, and what the
+study-file handoff does and does not allow.
+
+## The pipeline
+
+```
+SolidCraft (CAD)            fem-modules plugin (Wasm)          FEM sidecar (native)
+┌──────────────────┐       ┌──────────────────────────┐       ┌─────────────────────────┐
+│ open design      │──1───▶│ file.export_step         │──2───▶│ watch granted folder    │
+│ Model tab, FEM   │       │ files.write-file         │       │ Gmsh: STEP → MSH 2.2    │
+│ ribbon group     │◀──3───│ study.json + STEP        │       │ deal.II: solve (MPI)    │
+└──────────────────┘       └──────────────────────────┘       │ results → folder        │
+                                                              └─────────────────────────┘
+```
+
+1. The user runs an entry such as **FEM › Static structural** on the Model tab.
+2. The plugin calls the app command `file.export_step` and writes the study
+   document, both into the folder granted as `fem-studies`.
+3. The sidecar picks the study up, meshes and solves it, and writes its results
+   beside it. The plugin returns immediately; it never waits for a solve.
+
+## The plugin / SolidCraft boundary
+
+SolidCraft's plugin runtime executes **WebAssembly components** against
+`craft:plugin@0.2.0`. A package is a folder named after its id holding
+`plugin.json` and the component. The runtime is deliberately narrow:
+
+- The component world is `commands@0.2`: the app's command surface, log,
+  progress/cancel, file grants, clock and the exported `entry.execute`.
+- A plugin may call **exact command ids** listed in its manifest. There are no
+  wildcards. Commands that reach past the open design belong to groups
+  (`file`, `doc`, `app`, `plugin`); each group is refused unless the manifest
+  requests it *and* the user grants it.
+- File access is only through approved folder grants. `files.read-file` and
+  `files.write-file` take a grant name and a path inside it; command paths may
+  use `grant:<name>/<path>`, which the host resolves to the approved folder.
+- **No WASI, sockets, HTTP or process API is linked.** A plugin cannot start a
+  program, open a socket or read the clock without a permission.
+- One successful call is one undo step; a refused host call, trap or exhausted
+  budget discards the whole transaction, including files staged for writing.
+
+The `fem-modules` package ([`solidcraft-plugin/fem-modules`](../solidcraft-plugin/fem-modules))
+declares the capability `commands@0.2`, the command group `file`, one folder
+grant `fem-studies` (read and write), and the single app command
+`file.export_step`. Its eight entries are placed in one **FEM** ribbon group on
+the Model tab; SolidCraft draws the buttons, the input dialog and the plugin
+badge, and ships no plugin UI code.
+
+A plugin entry's effect is `edit` (the default) because writing files is an
+external change; a `read` entry may not call `files.write-file` at all.
+
+## The study-file handoff
+
+Running an entry writes two files into the granted folder:
+
+| File | Written by | Content |
+|---|---|---|
+| `<study>.step` | `file.export_step` | The design as STEP AP242, all bodies |
+| `<study>.study.json` | `files.write-file` | The study document |
+
+The study document is the workbench's `fem::Study` schema
+(`include/fem/study/study.h`, serialised by `src/study/study_json.cc`):
+
+```json
+{
+  "module": "static_structural",
+  "mesh_path": "static-structural.msh",
+  "materials": {"steel": "E=210 GPa; nu=0.3; rho=7850 kg/m3"},
+  "boundary_conditions": {"fixed": "all"},
+  "solver_parameters": {"backend": "dealii", "linear_solver": "direct", "tolerance": "1e-8"}
+}
+```
+
+- `module` is one of the workbench module ids: `static_structural`, `modal`,
+  `thermal`, `cfd`, `electromagnetics`, `acoustics`, `multiphysics`,
+  `optimization`.
+- `mesh_path` is the mesh the sidecar should use or produce. The plugin writes a
+  relative name (`<study>.msh`) so the document stays portable; the sidecar
+  resolves it beside the study file.
+- `materials`, `boundary_conditions` and `solver_parameters` are opaque string
+  maps keyed by user-facing names, so the same document can be handed to
+  backends with different vocabularies. The plugin fills them from its dialog
+  fields (`name=value; name=value`) and per-module defaults.
+
+The C++ reader is the authority: a study written by the plugin must pass
+`fem::study_from_json` unchanged, including its rejection of unknown fields and
+of empty names or values. The plugin's output has been checked with the real
+reader (see [Validation](#validation)).
+
+The sidecar's convention is `<study>.step` next to `<study>.study.json`: when
+the mesh path does not exist, it meshes the STEP with Gmsh (MSH 2.2, physical
+groups) to that path, then solves. Keeping geometry out of the study document
+means the document stays exactly the workbench schema.
+
+## The FEM sidecar
+
+The solver is a native program, not a plugin:
+
+- It runs **outside** the SolidCraft sandbox, as the user's own process, with
+  the user's file access. Nothing in the SolidCraft plugin runtime can launch it.
+- It watches the granted folder for `*.study.json` files (a file watcher or a
+  polling loop), reads the STEP beside them, meshes with Gmsh, and runs the
+  deal.II backend selected from `module`.
+- The build is parallel: deal.II is MPI-enabled, so the sidecar starts the
+  workbench solver under MPI (`mpirun -np <ranks> fem_app <dim> <mesh> <out>`
+  for today's `fem_app` entry point), and the ranks distribute mesh and linear
+  algebra. The plugin's WebAssembly guest is single-threaded and has no part in
+  this.
+- Results are written beside the study (VTU and the workbench's own result
+  files); the study document is left unchanged, so the sidecar's own state
+  decides what has been solved.
+
+Because the sidecar is a separate program, it can be started however the user
+prefers: by hand, by a job scheduler (Slurm, PBS), or by a per-user service
+(launchd on macOS, systemd on Linux, Task Scheduler on Windows). None of that
+touches SolidCraft.
+
+## The plugin is not the solver
+
+The plugin's whole job is to make the handoff: a reproducible STEP export and a
+valid study document in a folder both programs can see. It is deliberately
+small, because the sandbox gives it no way to do more:
+
+- It cannot execute the solver (no process API).
+- It cannot wait for or display solver results (one-shot invocation, no
+  background execution; the panel/listener capabilities are for UI updates,
+  not for starting jobs).
+- It cannot read the results back into the design without another command
+  surface (importing a mesh or field would be a separate plugin with `file`
+  grants, and SolidCraft's plugin surface has no viewport overlay for fields).
+
+## What would require forking SolidCraft
+
+Running the solver **directly from the SolidCraft UI** is not a plugin. It would
+need one of:
+
+1. **A native host command for process execution.** A fork could add, in
+   `crates/engine`, a command that starts the sidecar and streams its status,
+   plus a plugin permission and approval UI for it. That contradicts the current
+   sandbox contract, which links no process API on purpose; a fork would own
+   that security decision, its review screen and its cross-platform process
+   handling.
+2. **A built-in simulation integration.** The fork could ship the sidecar
+   launcher as first-party UI (a Simulation workspace calling a configured
+   solver path). That is not a plugin at all; it is an application feature and
+   would live in SolidCraft's own crates.
+3. **An external orchestrator instead of a fork.** Keep SolidCraft unmodified:
+   drive it through its MCP server or control channel (`solidcraft-cli mcp`),
+   export the design, run the solver, and push results back with ordinary
+   commands. This is what the current design makes possible, at the cost of an
+   external controller rather than buttons inside the app.
+
+What does *not* need a fork: a host-drawn **Simulation panel** (`ui@0.1`) that
+lists studies and shows their status, and the menu/ribbon entries this package
+already provides. Those are plugin capabilities; starting the solver is not.
+
+## Validation
+
+The package was checked and tested with the SolidCraft CLI 0.57.0:
+
+```text
+$ solidcraft-cli plugin check fem-modules
+fem-modules 0.1.0 (command plugin): no problems
+entry   fem-modules.static-structural (command; fields: boundary_conditions, material, material_properties, mesh_path, solver_parameters, study_name)
+... (one line per entry)
+
+$ solidcraft-cli plugin test fem-modules
+pass  acoustics, 212 ms
+pass  cfd, 41 ms
+pass  electromagnetics, 41 ms
+pass  modal, 38 ms
+pass  multiphysics, 40 ms
+pass  optimization, 38 ms
+pass  static-structural, 40 ms
+pass  thermal, 38 ms
+fem-modules 0.1.0: 8 passed, 0 failed, 0 skipped
+```
+
+`plugin check` validates the manifest, permissions, limits and the component's
+WIT world and version. `plugin test` installs the package in a scratch folder
+and executes every entry on the real host with its real limits: each case
+exports a box design to STEP and checks the written study file. The study JSON
+was also read back with the workbench's C++ `fem::study_from_json`, which
+accepted it and re-serialised the same document.
+
+Known limits of this integration:
+
+- The plugin exports STEP only; the sidecar does the meshing. A study that
+  needs a hand-made mesh can pass its relative path in `mesh_path`.
+- The plugin's fields are free-text parameter maps, not a typed per-module
+  form; a richer panel would use `ui@0.1`.
+- The sidecar is not in this repository; only the handoff and its contract are.

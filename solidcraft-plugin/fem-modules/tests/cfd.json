@@ -1,0 +1,10 @@
+{
+  "entry": "cfd",
+  "description": "Exports the box as STEP and writes the cfd study document.",
+  "design": "box.sc",
+  "params": {"study_name": "cfd"},
+  "expect": {
+    "reply": {"result": {"module": "cfd", "status": "queued-for-fem-sidecar", "step": "cfd.step", "study": "cfd.study.json", "mesh": "cfd.msh"}},
+    "files": ["fem-studies/cfd.study.json"]
+  }
+}

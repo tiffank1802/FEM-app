@@ -1,0 +1,266 @@
+//! SolidCraft plugin that hands a FEM study to the sidecar solver.
+//!
+//! Each manifest entry is one simulation module. Running an entry:
+//!
+//! 1. exports the open design as STEP into the granted `fem-studies` folder
+//!    with the app command `file.export_step`;
+//! 2. writes `<study>.study.json` beside it, in the workbench's Study schema;
+//! 3. leaves the solve to the FEM sidecar, which watches the folder and runs
+//!    the parallel solver (see docs/solidcraft-integration.md).
+//!
+//! The plugin never runs the solver: the WebAssembly sandbox links no process,
+//! socket or WASI API, and the solver is a native MPI program.
+
+#![no_std]
+#![feature(alloc_error_handler)]
+
+extern crate alloc;
+
+mod host;
+mod json;
+mod study;
+
+use alloc::collections::BTreeMap;
+use alloc::format;
+use alloc::string::String;
+use host::PluginError;
+use study::Study;
+
+/// Folder grant the manifest requests; the user picks its folder at install.
+const GRANT: &str = "fem-studies";
+
+/// One simulation module: its manifest entry and the defaults of its study.
+struct ModuleSpec {
+    entry: &'static str,
+    module: &'static str,
+    material: &'static str,
+    material_properties: &'static str,
+    boundary_conditions: &'static str,
+    solver_parameters: &'static str,
+}
+
+const MODULES: &[ModuleSpec] = &[
+    ModuleSpec {
+        entry: "static-structural",
+        module: "static_structural",
+        material: "steel",
+        material_properties: "E=210 GPa; nu=0.3; rho=7850 kg/m3",
+        boundary_conditions: "fixed=all",
+        solver_parameters: "backend=dealii; linear_solver=direct; tolerance=1e-8",
+    },
+    ModuleSpec {
+        entry: "modal",
+        module: "modal",
+        material: "steel",
+        material_properties: "E=210 GPa; nu=0.3; rho=7850 kg/m3",
+        boundary_conditions: "fixed=all",
+        solver_parameters: "backend=dealii; modes=10; tolerance=1e-8",
+    },
+    ModuleSpec {
+        entry: "thermal",
+        module: "thermal",
+        material: "steel",
+        material_properties: "k=45 W/(m K); rho=7850 kg/m3; cp=470 J/(kg K)",
+        boundary_conditions: "temperature=20 degC",
+        solver_parameters: "backend=dealii; analysis=steady",
+    },
+    ModuleSpec {
+        entry: "acoustics",
+        module: "acoustics",
+        material: "air",
+        material_properties: "rho=1.204 kg/m3; c=343 m/s",
+        boundary_conditions: "radiation=open",
+        solver_parameters: "backend=dealii; frequency=1000 Hz",
+    },
+    ModuleSpec {
+        entry: "electromagnetics",
+        module: "electromagnetics",
+        material: "copper",
+        material_properties: "sigma=5.96e7 S/m; mu_r=1",
+        boundary_conditions: "current=1 A",
+        solver_parameters: "formulation=A; frequency=50 Hz",
+    },
+    ModuleSpec {
+        entry: "cfd",
+        module: "cfd",
+        material: "air",
+        material_properties: "rho=1.204 kg/m3; mu=1.81e-5 Pa s",
+        boundary_conditions: "inlet=1 m/s; outlet=0 Pa",
+        solver_parameters: "backend=dealii; solver=stokes",
+    },
+    ModuleSpec {
+        entry: "multiphysics",
+        module: "multiphysics",
+        material: "steel",
+        material_properties: "E=210 GPa; nu=0.3; rho=7850 kg/m3; k=45 W/(m K)",
+        boundary_conditions: "fixed=all; temperature=20 degC",
+        solver_parameters: "backend=dealii; coupling=partitioned",
+    },
+    ModuleSpec {
+        entry: "optimization",
+        module: "optimization",
+        material: "steel",
+        material_properties: "E=210 GPa; nu=0.3",
+        boundary_conditions: "fixed=all; load=top",
+        solver_parameters: "objective=compliance; volume_fraction=0.4; iterations=50",
+    },
+];
+
+fn module_for(entry: &str) -> Option<&'static ModuleSpec> {
+    MODULES.iter().find(|spec| spec.entry == entry)
+}
+
+/// One optional string parameter; a present non-string member is refused.
+fn string_param(params: &json::Json, key: &str) -> Result<Option<String>, PluginError> {
+    match params.get(key) {
+        None => Ok(None),
+        Some(value) => value
+            .as_str()
+            .map(|text| Some(String::from(text)))
+            .ok_or_else(|| PluginError::invalid_input(key, "must be a string")),
+    }
+}
+
+/// A study name safe as one file name inside the granted folder.
+fn sanitise(name: &str) -> Result<String, PluginError> {
+    let valid = !name.is_empty()
+        && name.len() <= 64
+        && !name.starts_with('.')
+        && name != "."
+        && name != ".."
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'));
+    if valid {
+        Ok(String::from(name))
+    } else {
+        Err(PluginError::invalid_input(
+            "study_name",
+            "use 1 to 64 letters, digits, '-', '_' or '.', not starting with '.'",
+        ))
+    }
+}
+
+/// Parse `name=value; other=value` text into the study's opaque string map.
+fn parse_pairs(text: &str, field: &str) -> Result<BTreeMap<String, String>, PluginError> {
+    let mut entries = BTreeMap::new();
+    for part in text.split([';', '\n']) {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let Some((name, value)) = part.split_once('=') else {
+            return Err(PluginError::invalid_input(
+                field,
+                format!("'{part}' is not name=value"),
+            ));
+        };
+        let (name, value) = (name.trim(), value.trim());
+        if name.is_empty() || value.is_empty() {
+            return Err(PluginError::invalid_input(
+                field,
+                format!("'{part}' has an empty name or value"),
+            ));
+        }
+        entries.insert(String::from(name), String::from(value));
+    }
+    Ok(entries)
+}
+
+/// The work of one entry: export STEP, then write the study document.
+fn run(entry: &str, params_text: &str) -> Result<String, PluginError> {
+    let spec = module_for(entry)
+        .ok_or_else(|| PluginError::invalid_input("entry", format!("unknown entry '{entry}'")))?;
+
+    let params =
+        json::parse(params_text).map_err(|reason| PluginError::invalid_input("params", reason))?;
+
+    let study_name =
+        string_param(&params, "study_name")?.unwrap_or_else(|| String::from(spec.entry));
+    let stem = sanitise(&study_name)?;
+    let material =
+        string_param(&params, "material")?.unwrap_or_else(|| String::from(spec.material));
+    let material_properties = string_param(&params, "material_properties")?
+        .unwrap_or_else(|| String::from(spec.material_properties));
+    let boundary_conditions = string_param(&params, "boundary_conditions")?
+        .unwrap_or_else(|| String::from(spec.boundary_conditions));
+    let solver_parameters = string_param(&params, "solver_parameters")?
+        .unwrap_or_else(|| String::from(spec.solver_parameters));
+    let mesh_path = string_param(&params, "mesh_path")?
+        .filter(|path| !path.is_empty())
+        .unwrap_or_else(|| format!("{stem}.msh"));
+
+    let mut materials = BTreeMap::new();
+    materials.insert(material, material_properties);
+
+    let study = Study {
+        module: spec.module,
+        mesh_path,
+        materials,
+        boundary_conditions: parse_pairs(&boundary_conditions, "boundary_conditions")?,
+        solver_parameters: parse_pairs(&solver_parameters, "solver_parameters")?,
+    };
+    study
+        .validate()
+        .map_err(|reason| PluginError::invalid_input("study", reason))?;
+
+    let step_file = format!("{stem}.step");
+    let study_file = format!("{stem}.study.json");
+
+    host::progress(0.05, "Exporting the design as STEP");
+    host::commands_run(
+        "file.export_step",
+        &format!(
+            "{{\"path\":{}}}",
+            json::quoted(&format!("grant:{GRANT}/{step_file}"))
+        ),
+    )?;
+
+    if host::cancelled() {
+        return Err(PluginError::Cancelled);
+    }
+
+    host::progress(0.6, "Writing the study document");
+    let study_json = study.to_json();
+    host::files_write_file(GRANT, &study_file, study_json.as_bytes())?;
+
+    host::log(
+        1,
+        &format!("FEM study {study_file} written for module {}", spec.module),
+    );
+    host::progress(1.0, "Study queued for the FEM sidecar");
+
+    Ok(format!(
+        "{{\"module\":{},\"status\":\"queued-for-fem-sidecar\",\"step\":{},\"study\":{},\"mesh\":{}}}",
+        json::quoted(spec.module),
+        json::quoted(&step_file),
+        json::quoted(&study_file),
+        json::quoted(&study.mesh_path),
+    ))
+}
+
+/// The component's only export, `craft:plugin/entry@0.2.0#execute`.
+///
+/// The canonical ABI returns an indirect result as a pointer to a return area
+/// the callee allocates; `host::finish` builds it.
+#[export_name = "craft:plugin/entry@0.2.0#execute"]
+pub extern "C" fn execute(
+    entry_ptr: *const u8,
+    entry_len: usize,
+    params_ptr: *const u8,
+    params_len: usize,
+) -> *mut u8 {
+    let entry = host::exported_string(entry_ptr, entry_len);
+    let params = host::exported_string(params_ptr, params_len);
+    host::finish(run(&entry, &params))
+}
+
+#[panic_handler]
+fn panic(_info: &core::panic::PanicInfo) -> ! {
+    core::arch::wasm32::unreachable()
+}
+
+#[alloc_error_handler]
+fn allocation_failed(_layout: core::alloc::Layout) -> ! {
+    core::arch::wasm32::unreachable()
+}
