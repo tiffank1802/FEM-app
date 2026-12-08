@@ -130,11 +130,23 @@ deal.II building blocks: `step-26` (heat equation, adaptive, transient),
 | THM-ANA-01 | analytical | 1D/2D steady conduction slab, Dirichlet/Neumann | temperature profile, heat flux | rel <= 1e-8 for linear solution with linear elements; otherwise order-consistent | `tests/thermal/test_steady_slab.cc` |
 | THM-ANA-02 | analytical | Transient conduction in slab (Fourier series / erf solution) | temperature at probe over time | rel <= 1% (space/time refined) | `tests/thermal/test_transient_slab.cc` |
 | THM-MMS-01 | mms | Manufactured scalar Poisson/heat source | `L2`/`H1` temperature error | observed order >= p / p-1 over 3 refinements | `tests/thermal/test_mms_heat.cc` |
+| THM-ANA-03 | analytical | 2D steady conduction, unit square, `T = 0` on three sides, `T = 1` on one side | `L2` temperature error vs Fourier sine series | observed order 1.0 +/- 0.05 for P1 (corner-limited; see below), quad and simplex | `tests/verification/thermal/` + `reference/conduction_*.csv` |
 | THM-REG-01 | regression | Uniform temperature field, insulated boundaries | max-min temperature | abs <= 1e-12 | CTest |
 | THM-REG-02 | regression | Energy balance (steady) | integrated flux in = out | rel <= 1e-6 | CTest |
 | THM-XC-01 | cross-code | Same steady/transient case in Code_Aster/CalculiX | temperature field | rel <= 3% | manual record |
 
 Promotion gate: THM-ANA-01, THM-MMS-01, THM-REG-01/02 pass.
+
+Implemented so far: THM-ANA-03 lives in `tests/verification/thermal/`
+(CTest label `thermal`, together with `solvers.heat_transfer`). The
+benchmark solves the unit-square Laplace problem with `T = 0` on three
+sides and `T = 1` on the fourth on uniformly refined quad and simplex
+meshes and compares the `L2` temperature error with the analytical
+Fourier series. Because the Dirichlet data jumps at the corners of the
+hot side, the exact solution is not in `H^1` and the P1 `L2` rate is 1,
+not the smooth-solution rate 2; the CTest convergence check uses
+`--expect 1.0`. The derivation, provenance and golden-file conventions
+are documented in `tests/verification/thermal/README.md`.
 
 ### 5.4 Acoustics (`acoustics`)
 

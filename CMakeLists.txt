@@ -261,6 +261,51 @@ if(FEM_WITH_DEALII)
             DEPENDS structural.verification_linear_elasticity
         )
       endif()
+
+      # Thermal verification: 2D steady conduction on the unit square against
+      # the Fourier-series solution. See tests/verification/thermal/README.md.
+      set(thermal_verification_output_dir
+        "${CMAKE_CURRENT_BINARY_DIR}/verification/thermal"
+      )
+      add_executable(verify_heat_conduction
+        tests/verification/thermal/verify_heat_conduction.cc
+      )
+      target_link_libraries(verify_heat_conduction fem_solvers)
+      deal_ii_setup_target(verify_heat_conduction)
+      add_test(
+        NAME thermal.verification_heat_conduction
+        COMMAND verify_heat_conduction ${thermal_verification_output_dir}
+      )
+      set_tests_properties(thermal.verification_heat_conduction
+        PROPERTIES LABELS "thermal" TIMEOUT 600
+      )
+
+      if(Python3_Interpreter_FOUND)
+        foreach(case conduction_quad conduction_simplex)
+          add_test(
+            NAME thermal.${case}_convergence
+            COMMAND Python3::Interpreter
+                    ${CMAKE_CURRENT_SOURCE_DIR}/scripts/convergence_table.py
+                    ${thermal_verification_output_dir}/${case}.csv
+                    --expect 1.0 --tol 0.05
+          )
+          add_test(
+            NAME thermal.${case}_golden
+            COMMAND Python3::Interpreter
+                    ${CMAKE_CURRENT_SOURCE_DIR}/scripts/compare_csv.py
+                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/verification/thermal/reference/${case}.csv
+                    ${thermal_verification_output_dir}/${case}.csv
+                    --atol 1e-12 --rtol 1e-6
+          )
+          set_tests_properties(
+            thermal.${case}_convergence
+            thermal.${case}_golden
+            PROPERTIES
+              LABELS "thermal"
+              DEPENDS thermal.verification_heat_conduction
+          )
+        endforeach()
+      endif()
     endif()
   elseif(FEM_REQUIRE_DEALII)
     message(FATAL_ERROR
