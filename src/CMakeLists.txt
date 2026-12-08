@@ -10,6 +10,12 @@ add_library(fem_optimization
 target_link_libraries(fem_optimization fem_contracts)
 deal_ii_setup_target(fem_optimization)
 
+add_library(fem_dem
+  dem/dem_simulation.cc
+)
+target_link_libraries(fem_dem fem_contracts)
+deal_ii_setup_target(fem_dem)
+
 add_library(fem_solvers
   solvers/acoustics.cc
   solvers/fsi.cc

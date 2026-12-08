@@ -252,6 +252,14 @@ if(FEM_WITH_DEALII)
       set_tests_properties(optimization.topology
         PROPERTIES LABELS "optimization" TIMEOUT 600
       )
+
+      add_executable(test_dem_particles tests/test_dem_particles.cc)
+      target_link_libraries(test_dem_particles fem_dem)
+      deal_ii_setup_target(test_dem_particles)
+      add_test(NAME dem.particles COMMAND test_dem_particles)
+      set_tests_properties(dem.particles
+        PROPERTIES LABELS "dem" TIMEOUT 600
+      )
       # Structural verification cases: tension patch test (exact linear
       # solution) and Lame cylinder convergence study. See
       # tests/verification/structural/README.md.
