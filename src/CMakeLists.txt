@@ -8,6 +8,7 @@ add_library(fem_solvers
   solvers/acoustics.cc
   solvers/heat_transfer.cc
   solvers/linear_elasticity.cc
+  solvers/modal_analysis.cc
 )
 target_link_libraries(fem_solvers fem_contracts fem_modules fem_io fem_materials)
 deal_ii_setup_target(fem_solvers)

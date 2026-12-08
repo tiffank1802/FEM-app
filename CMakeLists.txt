@@ -172,6 +172,17 @@ if(FEM_WITH_DEALII)
         PROPERTIES LABELS "ui" TIMEOUT 600
       )
 
+      add_executable(test_modal_analysis tests/test_modal_analysis.cc)
+      target_link_libraries(test_modal_analysis fem_solvers)
+      target_compile_definitions(test_modal_analysis PRIVATE
+        FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+      )
+      deal_ii_setup_target(test_modal_analysis)
+      add_test(NAME solvers.modal_analysis COMMAND test_modal_analysis)
+      set_tests_properties(solvers.modal_analysis
+        PROPERTIES LABELS "modal" TIMEOUT 600
+      )
+
       add_executable(test_heat_transfer tests/test_heat_transfer.cc)
       target_link_libraries(test_heat_transfer fem_solvers)
       target_compile_definitions(test_heat_transfer PRIVATE
