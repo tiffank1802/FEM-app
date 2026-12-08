@@ -384,6 +384,20 @@ if(FEM_WITH_DEALII)
           )
         endforeach()
       endif()
+
+      # End-to-end test of the sidecar executable on a temporary watch folder:
+      # a valid structural study and a malformed one are processed once.
+      add_executable(test_fem_sidecar tests/test_fem_sidecar.cc)
+      target_link_libraries(test_fem_sidecar fem_contracts)
+      target_compile_definitions(test_fem_sidecar PRIVATE
+        FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+        SIDECAR_BIN="$<TARGET_FILE:fem_sidecar>"
+      )
+      add_dependencies(test_fem_sidecar fem_sidecar)
+      add_test(NAME apps.fem_sidecar COMMAND test_fem_sidecar)
+      set_tests_properties(apps.fem_sidecar
+        PROPERTIES LABELS "sidecar" TIMEOUT 600
+      )
     endif()
   elseif(FEM_REQUIRE_DEALII)
     message(FATAL_ERROR
