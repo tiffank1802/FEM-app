@@ -26,6 +26,7 @@ add_library(fem_solvers
   solvers/magnetostatics.cc
   solvers/maxwell.cc
   solvers/modal_analysis.cc
+  solvers/parallel_elasticity.cc
   solvers/plasticity.cc
   solvers/stokes.cc
 )
