@@ -4,6 +4,12 @@ add_library(fem_io
 target_link_libraries(fem_io fem_contracts)
 deal_ii_setup_target(fem_io)
 
+add_library(fem_optimization
+  optimization/topology_optimization.cc
+)
+target_link_libraries(fem_optimization fem_contracts)
+deal_ii_setup_target(fem_optimization)
+
 add_library(fem_solvers
   solvers/acoustics.cc
   solvers/heat_transfer.cc

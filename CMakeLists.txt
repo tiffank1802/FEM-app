@@ -225,6 +225,14 @@ if(FEM_WITH_DEALII)
       set_tests_properties(solvers.stokes
         PROPERTIES LABELS "cfd" TIMEOUT 600
       )
+
+      add_executable(test_topology_optimization tests/test_topology_optimization.cc)
+      target_link_libraries(test_topology_optimization fem_optimization)
+      deal_ii_setup_target(test_topology_optimization)
+      add_test(NAME optimization.topology COMMAND test_topology_optimization)
+      set_tests_properties(optimization.topology
+        PROPERTIES LABELS "optimization" TIMEOUT 600
+      )
       # Structural verification cases: tension patch test (exact linear
       # solution) and Lame cylinder convergence study. See
       # tests/verification/structural/README.md.
