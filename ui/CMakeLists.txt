@@ -29,6 +29,12 @@ if(NOT Slint_FOUND)
   FetchContent_MakeAvailable(Slint)
 endif()
 
+# The Slint sources compile once into a library shared by every UI executable;
+# slint_target_sources() exports the generated fem_ui.h include directory.
+add_library(fem_ui_views STATIC)
+slint_target_sources(fem_ui_views fem_ui.slint EDITION 1.19)
+target_link_libraries(fem_ui_views PUBLIC Slint::Slint)
+
 add_library(fem_ui_service STATIC
   fem_service.h
   stub_fem_service.cc
@@ -45,9 +51,15 @@ add_library(fem_ui_jobs STATIC
 target_include_directories(fem_ui_jobs PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(fem_ui_jobs PUBLIC Slint::Slint)
 
-add_executable(fem_ui main.cc)
-slint_target_sources(fem_ui fem_ui.slint EDITION 1.19)
-target_link_libraries(fem_ui PRIVATE Slint::Slint fem_ui_service fem_ui_jobs fem_modules)
+# Stub executable: Slint only, no deal.II. The factory source next to main.cc
+# selects StubFemService; see fem_service_factory.h.
+add_executable(fem_ui main.cc fem_service_factory_stub.cc)
+target_link_libraries(fem_ui PRIVATE
+  fem_ui_views
+  fem_ui_service
+  fem_ui_jobs
+  fem_modules
+)
 
 if(EMSCRIPTEN)
   # Emit fem_ui.js + fem_ui.wasm and ship our own page next to them.
@@ -59,6 +71,23 @@ if(EMSCRIPTEN)
             $<TARGET_FILE_DIR:fem_ui>/index.html
     COMMENT "Copying web/index.html next to fem_ui.js"
   )
+endif()
+
+# Combined desktop executable: Slint renders the UI and deal.II runs the
+# solver. fem_ui_local_service is defined by the deal.II block of the root
+# CMakeLists.txt, so its presence means deal.II was found; Slint is available
+# here either way (found above or fetched). The web build cannot embed deal.II,
+# so fem_ui_local stays a native target.
+if(NOT EMSCRIPTEN AND TARGET fem_ui_local_service)
+  add_executable(fem_ui_local main.cc fem_service_factory_local.cc)
+  target_link_libraries(fem_ui_local PRIVATE
+    fem_ui_views
+    fem_ui_service
+    fem_ui_local_service
+    fem_ui_jobs
+    fem_modules
+  )
+  deal_ii_setup_target(fem_ui_local)
 endif()
 
 if(BUILD_TESTING)
@@ -74,9 +103,13 @@ if(BUILD_TESTING)
 endif()
 
 if(WIN32)
-  add_custom_command(
-    TARGET fem_ui POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_RUNTIME_DLLS:fem_ui> $<TARGET_FILE_DIR:fem_ui>
-    COMMAND_EXPAND_LISTS
-  )
+  foreach(target fem_ui fem_ui_local)
+    if(TARGET ${target})
+      add_custom_command(
+        TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_RUNTIME_DLLS:${target}> $<TARGET_FILE_DIR:${target}>
+        COMMAND_EXPAND_LISTS
+      )
+    endif()
+  endforeach()
 endif()
