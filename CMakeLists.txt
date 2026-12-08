@@ -182,6 +182,14 @@ if(FEM_WITH_DEALII)
       set_tests_properties(solvers.heat_transfer
         PROPERTIES LABELS "thermal" TIMEOUT 600
       )
+
+      add_executable(test_acoustics tests/test_acoustics.cc)
+      target_link_libraries(test_acoustics fem_solvers)
+      deal_ii_setup_target(test_acoustics)
+      add_test(NAME solvers.acoustics COMMAND test_acoustics)
+      set_tests_properties(solvers.acoustics
+        PROPERTIES LABELS "acoustics" TIMEOUT 600
+      )
       # Structural verification cases: tension patch test (exact linear
       # solution) and Lame cylinder convergence study. See
       # tests/verification/structural/README.md.

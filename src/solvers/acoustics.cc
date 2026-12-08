@@ -1,0 +1,607 @@
+#include <fem/solvers/acoustics.h>
+
+#include <fem/io/mesh_reader.h>
+#include <fem/materials/material_card.h>
+
+#include <deal.II/base/function_lib.h>
+#include <deal.II/base/mpi.h>
+#include <deal.II/base/numbers.h>
+#include <deal.II/base/quadrature.h>
+#include <deal.II/base/quadrature_lib.h>
+#include <deal.II/dofs/dof_handler.h>
+#include <deal.II/dofs/dof_tools.h>
+#include <deal.II/fe/fe_q.h>
+#include <deal.II/fe/fe_simplex_p.h>
+#include <deal.II/fe/fe_values.h>
+#include <deal.II/fe/mapping_fe.h>
+#include <deal.II/fe/mapping_q.h>
+#include <deal.II/grid/reference_cell.h>
+#include <deal.II/grid/tria.h>
+#include <deal.II/lac/affine_constraints.h>
+#include <deal.II/lac/dynamic_sparsity_pattern.h>
+#include <deal.II/lac/full_matrix.h>
+#include <deal.II/lac/lapack_full_matrix.h>
+#include <deal.II/lac/sparse_matrix.h>
+#include <deal.II/lac/sparsity_pattern.h>
+#include <deal.II/lac/vector.h>
+#include <deal.II/numerics/data_out.h>
+#include <deal.II/numerics/vector_tools_boundary.h>
+
+// SLEPc needs PETSc with real scalars (deal.II's SLEPc wrappers are used with
+// real eigenpairs here).
+#if defined(DEAL_II_WITH_SLEPC) && defined(DEAL_II_WITH_PETSC) &&                                  \
+    !defined(DEAL_II_PETSC_WITH_COMPLEX)
+#define FEM_ACOUSTICS_WITH_SLEPC 1
+
+#include <deal.II/lac/petsc_sparse_matrix.h>
+#include <deal.II/lac/petsc_vector.h>
+#include <deal.II/lac/slepc_solver.h>
+#endif
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <complex>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace fem {
+namespace {
+
+constexpr double default_speed_of_sound = 343.0; // m/s, air at 20 degrees
+constexpr unsigned int default_num_modes = 6;
+constexpr const char *domain_material = "domain";
+
+std::string trim(std::string text) {
+  const auto not_space = [](const unsigned char character) { return std::isspace(character) == 0; };
+  text.erase(text.begin(), std::find_if(text.begin(), text.end(), not_space));
+  text.erase(std::find_if(text.rbegin(), text.rend(), not_space).base(), text.end());
+  return text;
+}
+
+double parse_double(const std::string &text, const std::string &what) {
+  if (text.empty()) {
+    throw std::runtime_error(what + " is empty");
+  }
+  std::size_t consumed = 0;
+  double value = 0.0;
+  try {
+    value = std::stod(text, &consumed);
+  } catch (const std::exception &) {
+    throw std::runtime_error(what + " '" + text + "' is not a number");
+  }
+  if (consumed != text.size() || !std::isfinite(value)) {
+    throw std::runtime_error(what + " '" + text + "' is not a finite number");
+  }
+  return value;
+}
+
+unsigned int parse_positive_integer(const std::string &text, const std::string &what) {
+  const double value = parse_double(text, what);
+  if (value < 1.0 || value != std::floor(value) || value > 1.0e6) {
+    throw std::runtime_error(what + " '" + text + "' must be a positive integer");
+  }
+  return static_cast<unsigned int>(value);
+}
+
+/// Speed of sound in m/s. A bare number is taken as m/s; the only accepted
+/// unit is m/s (there is no speed kind in the material unit system).
+double parse_speed_of_sound(const std::string &text, const std::string &what) {
+  Quantity quantity;
+  try {
+    quantity = parse_quantity(text);
+  } catch (const std::exception &error) {
+    throw std::runtime_error(what + ": " + error.what());
+  }
+  if (!quantity.unit.empty() && quantity.unit != "m/s") {
+    throw std::runtime_error(what + ": unsupported unit '" + quantity.unit + "' (expected m/s)");
+  }
+  if (!(quantity.value > 0.0)) {
+    throw std::runtime_error(what + " must be positive, got " + text);
+  }
+  return quantity.value;
+}
+
+/// Speed of sound of the acoustic medium, in m/s.
+double parse_medium(const Study &study) {
+  const auto entry = study.materials.find(domain_material);
+  if (entry == study.materials.end()) {
+    // Documented default: no domain material means air.
+    return default_speed_of_sound;
+  }
+
+  double speed = default_speed_of_sound;
+  std::istringstream stream(entry->second);
+  std::string item;
+  while (std::getline(stream, item, ';')) {
+    item = trim(item);
+    if (item.empty()) {
+      continue;
+    }
+    const auto equals = item.find('=');
+    if (equals == std::string::npos) {
+      throw std::runtime_error("material '" + std::string(domain_material) + "' entry '" + item +
+                               "' is not of the form key=value");
+    }
+    const std::string key = trim(item.substr(0, equals));
+    const std::string value = trim(item.substr(equals + 1));
+    if (key == "speed_of_sound" || key == "c") {
+      speed = parse_speed_of_sound(value, "material 'domain' " + key);
+    } else {
+      throw std::runtime_error("material '" + std::string(domain_material) +
+                               "' has unknown property '" + key +
+                               "' (supported: speed_of_sound, c)");
+    }
+  }
+  return speed;
+}
+
+/// One eigenpair of the Helmholtz problem: k^2 and the pressure mode.
+struct Eigenpair {
+  double eigenvalue = 0.0;
+  dealii::Vector<double> mode;
+};
+
+/// Normalizes @p mode to a maximum absolute value of one, with a positive
+/// peak (eigenvectors are determined up to a sign).
+void normalize_mode(dealii::Vector<double> &mode) {
+  double max_abs = 0.0;
+  dealii::types::global_dof_index peak = 0;
+  for (dealii::types::global_dof_index i = 0; i < mode.size(); ++i) {
+    if (std::abs(mode[i]) > max_abs) {
+      max_abs = std::abs(mode[i]);
+      peak = i;
+    }
+  }
+  if (max_abs == 0.0) {
+    return;
+  }
+  const double sign = mode[peak] < 0.0 ? -1.0 : 1.0;
+  mode *= sign / max_abs;
+}
+
+/// Sorts the candidates by eigenvalue, drops spurious modes and keeps the
+/// lowest @p n_modes physical ones.
+///
+/// Dirichlet constraints leave the constrained degrees of freedom decoupled
+/// from the interior, with a non-zero diagonal in both matrices. They add one
+/// spurious eigenvalue per constrained dof, whose eigenvector is supported on
+/// the boundary only. Physical pressure modes vanish on the boundary.
+std::vector<Eigenpair> select_modes(std::vector<Eigenpair> candidates,
+                                    const dealii::AffineConstraints<double> &constraints,
+                                    const unsigned int n_modes) {
+  std::sort(candidates.begin(), candidates.end(),
+            [](const Eigenpair &left, const Eigenpair &right) {
+              return left.eigenvalue < right.eigenvalue;
+            });
+
+  std::vector<Eigenpair> modes;
+  for (auto &candidate : candidates) {
+    if (modes.size() == n_modes) {
+      break;
+    }
+    double boundary_norm = 0.0;
+    double total_norm = 0.0;
+    for (dealii::types::global_dof_index i = 0; i < candidate.mode.size(); ++i) {
+      const double value = candidate.mode[i];
+      total_norm += value * value;
+      if (constraints.is_constrained(i)) {
+        boundary_norm += value * value;
+      }
+    }
+    const bool boundary_mode = total_norm == 0.0 || std::sqrt(boundary_norm / total_norm) > 0.5;
+    if (boundary_mode) {
+      continue;
+    }
+    if (!(candidate.eigenvalue > 0.0)) {
+      throw std::runtime_error("acoustics: eigensolver returned a non-positive eigenvalue " +
+                               std::to_string(candidate.eigenvalue));
+    }
+    normalize_mode(candidate.mode);
+    modes.push_back(std::move(candidate));
+  }
+  if (modes.size() < n_modes) {
+    throw std::runtime_error("acoustics: only " + std::to_string(modes.size()) + " of " +
+                             std::to_string(n_modes) +
+                             " requested modes are physical; refine the mesh or lower num_modes");
+  }
+  return modes;
+}
+
+#ifdef FEM_ACOUSTICS_WITH_SLEPC
+/// deal.II, PETSc and SLEPc must be initialized once per process. The static
+/// object initializes them on first use and finalizes them at exit; a host
+/// that already owns the MPI runtime is left alone.
+void ensure_dealii_runtime() {
+  if (dealii::Utilities::MPI::job_supports_mpi()) {
+    PetscBool initialized = PETSC_FALSE;
+    PetscInitialized(&initialized);
+    if (initialized == PETSC_FALSE) {
+      throw std::runtime_error(
+          "acoustics: MPI is initialized but PETSc/SLEPc is not; initialize "
+          "PETSc before running the SLEPc eigensolver, or use eigensolver=lapack");
+    }
+    return;
+  }
+  static int argc = 0;
+  static char **argv = nullptr;
+  static dealii::Utilities::MPI::MPI_InitFinalize initialization(
+      argc, argv, dealii::numbers::invalid_unsigned_int);
+  (void)initialization;
+}
+
+/// Lowest modes with SLEPc's Krylov-Schur solver, the approach of step-36:
+/// the generalized Hermitian problem is solved directly for the smallest
+/// real eigenvalues.
+std::vector<Eigenpair> solve_with_slepc(const dealii::SparseMatrix<double> &stiffness,
+                                        const dealii::SparseMatrix<double> &mass,
+                                        const dealii::SparsityPattern &sparsity,
+                                        const unsigned int n_modes) {
+  ensure_dealii_runtime();
+
+  const dealii::types::global_dof_index n_dofs = stiffness.m();
+
+  // Serial PETSc objects on PETSC_COMM_SELF: run() is a serial solve.
+  dealii::PETScWrappers::SparseMatrix petsc_stiffness;
+  dealii::PETScWrappers::SparseMatrix petsc_mass;
+  petsc_stiffness.reinit(sparsity);
+  petsc_mass.reinit(sparsity);
+  for (auto entry = stiffness.begin(); entry != stiffness.end(); ++entry) {
+    petsc_stiffness.set(entry->row(), entry->column(), entry->value());
+  }
+  for (auto entry = mass.begin(); entry != mass.end(); ++entry) {
+    petsc_mass.set(entry->row(), entry->column(), entry->value());
+  }
+  petsc_stiffness.compress(dealii::VectorOperation::insert);
+  petsc_mass.compress(dealii::VectorOperation::insert);
+
+  dealii::SolverControl solver_control(10000, 1e-10, /*log_history=*/false,
+                                       /*log_result=*/false);
+  dealii::SLEPcWrappers::SolverKrylovSchur eigensolver(solver_control, PETSC_COMM_SELF);
+
+  eigensolver.set_which_eigenpairs(EPS_SMALLEST_REAL);
+  eigensolver.set_problem_type(EPS_GHEP);
+
+  // A couple of extra pairs give select_modes() room to drop spurious modes.
+  const unsigned int n_solve = std::min<unsigned int>(n_modes + 2, n_dofs - 1);
+
+  dealii::IndexSet locally_owned(n_dofs);
+  locally_owned.add_range(0, n_dofs);
+  std::vector<PetscScalar> eigenvalues;
+  std::vector<dealii::PETScWrappers::MPI::Vector> eigenvectors(n_solve);
+  for (auto &eigenvector : eigenvectors) {
+    eigenvector.reinit(locally_owned, PETSC_COMM_SELF);
+  }
+  eigensolver.solve(petsc_stiffness, petsc_mass, eigenvalues, eigenvectors, n_solve);
+
+  std::vector<Eigenpair> candidates;
+  candidates.reserve(eigenvalues.size());
+  for (std::size_t i = 0; i < eigenvalues.size(); ++i) {
+    Eigenpair pair;
+    pair.eigenvalue = std::real(eigenvalues[i]);
+    pair.mode.reinit(n_dofs);
+    for (dealii::types::global_dof_index dof = 0; dof < n_dofs; ++dof) {
+      const PetscScalar value = eigenvectors[i][dof];
+      pair.mode[dof] = std::real(value);
+    }
+    candidates.push_back(std::move(pair));
+  }
+  return candidates;
+}
+#endif
+
+/// Lowest modes with a dense LAPACK generalized symmetric eigensolver.
+/// Intended as the fallback for small problems only: assembling the dense
+/// matrices costs O(n^2) memory and the solve O(n^3) time.
+std::vector<Eigenpair> solve_with_lapack(const dealii::SparseMatrix<double> &stiffness,
+                                         const dealii::SparseMatrix<double> &mass,
+                                         const unsigned int n_modes) {
+  const dealii::types::global_dof_index n_dofs = stiffness.m();
+  dealii::LAPACKFullMatrix<double> dense_stiffness(n_dofs);
+  dealii::LAPACKFullMatrix<double> dense_mass(n_dofs);
+  for (dealii::types::global_dof_index row = 0; row < n_dofs; ++row) {
+    for (auto entry = stiffness.begin(row); entry != stiffness.end(row); ++entry) {
+      dense_stiffness(row, entry->column()) = entry->value();
+    }
+    for (auto entry = mass.begin(row); entry != mass.end(row); ++entry) {
+      dense_mass(row, entry->column()) = entry->value();
+    }
+  }
+
+  // A couple of extra pairs give select_modes() room to drop spurious modes.
+  const unsigned int n_keep = std::min<unsigned int>(n_modes + 2, n_dofs);
+  std::vector<dealii::Vector<double>> eigenvectors(n_keep);
+  dense_stiffness.compute_generalized_eigenvalues_symmetric(dense_mass, eigenvectors, 1);
+
+  std::vector<Eigenpair> candidates;
+  candidates.reserve(n_keep);
+  for (unsigned int i = 0; i < n_keep; ++i) {
+    Eigenpair pair;
+    pair.eigenvalue = std::real(dense_stiffness.eigenvalue(i));
+    pair.mode = std::move(eigenvectors[i]);
+    candidates.push_back(std::move(pair));
+  }
+  return candidates;
+}
+
+} // namespace
+
+template <int dim> const BackendInfo &Acoustics<dim>::info() const {
+  static const BackendInfo backend_info = [] {
+    BackendInfo info;
+    info.id = "dealii-acoustics";
+    info.name = "deal.II Acoustics";
+    info.engine = "dealii";
+    info.execution = ExecutionModel::mpi;
+    info.supported_modules = {ModuleId::acoustics};
+    return info;
+  }();
+  return backend_info;
+}
+
+template <int dim> void Acoustics<dim>::prepare(const Study &study) {
+  std::ostringstream error;
+  if (!study.validate(error)) {
+    std::string reason = error.str();
+    while (!reason.empty() && (reason.back() == '\n' || reason.back() == ' ')) {
+      reason.pop_back();
+    }
+    throw std::invalid_argument("invalid study: " + reason);
+  }
+  if (!info().supports(study.module)) {
+    throw std::invalid_argument("backend '" + info().id + "' does not support module '" +
+                                to_string(study.module) + "'");
+  }
+  study_ = study;
+  status_ = "prepared";
+}
+
+template <int dim> void Acoustics<dim>::run() {
+  if (study_.mesh_path.empty()) {
+    throw std::runtime_error("Acoustics::run() called before prepare()");
+  }
+  cancelled_ = false;
+  status_ = "running";
+  eigenvalues_.clear();
+  wavenumbers_.clear();
+  frequencies_.clear();
+  eigensolver_.clear();
+  speed_of_sound_ = 0.0;
+  output_path_.clear();
+  try {
+    solve();
+    status_ = "solved";
+  } catch (...) {
+    status_ = "failed";
+    throw;
+  }
+}
+
+template <int dim> void Acoustics<dim>::cancel() { cancelled_ = true; }
+
+template <int dim> std::string Acoustics<dim>::status() const { return status_; }
+
+template <int dim> void Acoustics<dim>::solve() {
+  dealii::Triangulation<dim> triangulation;
+  MeshReader<dim> reader(triangulation);
+  reader.read(study_.mesh_path);
+
+  if (!study_.boundary_conditions.empty()) {
+    throw std::runtime_error("acoustics: boundary conditions are not supported yet; every boundary "
+                             "is a pressure-release (p=0) Dirichlet wall. Driven Helmholtz with "
+                             "impedance or absorbing boundaries is the next step");
+  }
+
+  // The element family is chosen from the mesh, but the mesh has to be
+  // uniform: FE_SimplexP and FE_Q cannot be mixed.
+  bool has_simplex = false;
+  bool has_hypercube = false;
+  for (const auto &cell : triangulation.active_cell_iterators()) {
+    const dealii::ReferenceCell reference_cell = cell->reference_cell();
+    if (reference_cell.is_simplex()) {
+      has_simplex = true;
+    } else if (reference_cell.is_hyper_cube()) {
+      has_hypercube = true;
+    } else {
+      throw std::runtime_error("unsupported cell type '" + reference_cell.to_string() +
+                               "' in mesh '" + study_.mesh_path +
+                               "': only simplex and hypercube cells are supported");
+    }
+  }
+  if (has_simplex && has_hypercube) {
+    throw std::runtime_error("mixed simplex/hypercube mesh '" + study_.mesh_path +
+                             "' is not supported; use a mesh with a single cell shape");
+  }
+  if (!has_simplex && !has_hypercube) {
+    throw std::runtime_error("mesh '" + study_.mesh_path + "' has no active cells");
+  }
+  const bool simplex = has_simplex;
+
+  const double speed_of_sound = parse_medium(study_);
+
+  unsigned int degree = 1;
+  if (const auto found = study_.solver_parameters.find("degree");
+      found != study_.solver_parameters.end()) {
+    degree = parse_positive_integer(found->second, "solver parameter 'degree'");
+  }
+  unsigned int requested_modes = default_num_modes;
+  if (const auto found = study_.solver_parameters.find("num_modes");
+      found != study_.solver_parameters.end()) {
+    requested_modes = parse_positive_integer(found->second, "solver parameter 'num_modes'");
+  }
+  std::string eigensolver = "auto";
+  if (const auto found = study_.solver_parameters.find("eigensolver");
+      found != study_.solver_parameters.end()) {
+    eigensolver = trim(found->second);
+  }
+  if (eigensolver != "auto" && eigensolver != "slepc" && eigensolver != "lapack") {
+    throw std::runtime_error("solver parameter 'eigensolver' must be 'auto', 'slepc' or "
+                             "'lapack', got '" +
+                             eigensolver + "'");
+  }
+
+  std::filesystem::path output_file(study_.mesh_path);
+  output_file.replace_extension(".vtu");
+  if (const auto found = study_.solver_parameters.find("output");
+      found != study_.solver_parameters.end()) {
+    if (trim(found->second).empty()) {
+      throw std::runtime_error("solver parameter 'output' is empty");
+    }
+    output_file = found->second;
+  }
+
+  std::unique_ptr<dealii::FiniteElement<dim>> fe;
+  std::unique_ptr<dealii::Quadrature<dim>> quadrature;
+  std::unique_ptr<dealii::Mapping<dim>> mapping;
+  if (simplex) {
+    fe = std::make_unique<dealii::FE_SimplexP<dim>>(degree);
+    quadrature = std::make_unique<dealii::QGaussSimplex<dim>>(degree + 1);
+    mapping = std::make_unique<dealii::MappingFE<dim>>(dealii::FE_SimplexP<dim>(1));
+  } else {
+    fe = std::make_unique<dealii::FE_Q<dim>>(degree);
+    quadrature = std::make_unique<dealii::QGauss<dim>>(degree + 1);
+    mapping = std::make_unique<dealii::MappingQ<dim>>(1);
+  }
+
+  dealii::DoFHandler<dim> dof_handler(triangulation);
+  dof_handler.distribute_dofs(*fe);
+
+  const dealii::types::global_dof_index n_dofs = dof_handler.n_dofs();
+  if (requested_modes >= n_dofs) {
+    throw std::runtime_error("solver parameter 'num_modes' (" + std::to_string(requested_modes) +
+                             ") must be smaller than the number of degrees of freedom (" +
+                             std::to_string(n_dofs) + ")");
+  }
+
+  // Pressure-release walls: p = 0 on every boundary.
+  dealii::AffineConstraints<double> constraints;
+  const dealii::Functions::ZeroFunction<dim> pressure_release;
+  std::set<dealii::types::boundary_id> boundary_ids;
+  for (const auto &cell : dof_handler.active_cell_iterators()) {
+    for (const unsigned int face : cell->face_indices()) {
+      if (cell->face(face)->at_boundary()) {
+        boundary_ids.insert(cell->face(face)->boundary_id());
+      }
+    }
+  }
+  if (boundary_ids.empty()) {
+    throw std::runtime_error("mesh '" + study_.mesh_path +
+                             "' has no boundary faces to impose Dirichlet walls on");
+  }
+  for (const dealii::types::boundary_id id : boundary_ids) {
+    dealii::VectorTools::interpolate_boundary_values(*mapping, dof_handler, id, pressure_release,
+                                                     constraints);
+  }
+  constraints.close();
+
+  dealii::DynamicSparsityPattern dsp(n_dofs);
+  dealii::DoFTools::make_sparsity_pattern(dof_handler, dsp, constraints,
+                                          /*keep_constrained_dofs=*/false);
+  dealii::SparsityPattern sparsity_pattern;
+  sparsity_pattern.copy_from(dsp);
+  dealii::SparseMatrix<double> stiffness_matrix(sparsity_pattern);
+  dealii::SparseMatrix<double> mass_matrix(sparsity_pattern);
+
+  dealii::FEValues<dim> fe_values(*mapping, *fe, *quadrature,
+                                  dealii::update_values | dealii::update_gradients |
+                                      dealii::update_JxW_values);
+  const unsigned int dofs_per_cell = fe->n_dofs_per_cell();
+  const unsigned int n_q_points = fe_values.n_quadrature_points;
+  dealii::FullMatrix<double> cell_stiffness(dofs_per_cell, dofs_per_cell);
+  dealii::FullMatrix<double> cell_mass(dofs_per_cell, dofs_per_cell);
+  std::vector<dealii::types::global_dof_index> local_dof_indices(dofs_per_cell);
+
+  // Scalar Laplacian stiffness and mass matrices: the cavity eigenproblem
+  // K x = k^2 M x.
+  for (const auto &cell : dof_handler.active_cell_iterators()) {
+    if (cancelled_.load()) {
+      throw std::runtime_error("acoustics solve cancelled");
+    }
+    fe_values.reinit(cell);
+    cell_stiffness = 0.0;
+    cell_mass = 0.0;
+    for (unsigned int q = 0; q < n_q_points; ++q) {
+      for (unsigned int i = 0; i < dofs_per_cell; ++i) {
+        for (unsigned int j = 0; j < dofs_per_cell; ++j) {
+          cell_stiffness(i, j) +=
+              (fe_values.shape_grad(i, q) * fe_values.shape_grad(j, q)) * fe_values.JxW(q);
+          cell_mass(i, j) +=
+              fe_values.shape_value(i, q) * fe_values.shape_value(j, q) * fe_values.JxW(q);
+        }
+      }
+    }
+    cell->get_dof_indices(local_dof_indices);
+    constraints.distribute_local_to_global(cell_stiffness, local_dof_indices, stiffness_matrix);
+    constraints.distribute_local_to_global(cell_mass, local_dof_indices, mass_matrix);
+  }
+
+  std::vector<Eigenpair> modes;
+  bool solved = false;
+#ifdef FEM_ACOUSTICS_WITH_SLEPC
+  if (eigensolver == "auto" || eigensolver == "slepc") {
+    eigensolver_ = "slepc-krylov-schur";
+    modes = select_modes(
+        solve_with_slepc(stiffness_matrix, mass_matrix, sparsity_pattern, requested_modes),
+        constraints, requested_modes);
+    solved = true;
+  }
+#endif
+  if (!solved) {
+    if (eigensolver == "slepc") {
+      throw std::runtime_error(
+          "acoustics: eigensolver 'slepc' requested, but this deal.II build has no "
+          "usable SLEPc support; use eigensolver=lapack");
+    }
+    eigensolver_ = "lapack-dense";
+    modes = select_modes(solve_with_lapack(stiffness_matrix, mass_matrix, requested_modes),
+                         constraints, requested_modes);
+  }
+
+  speed_of_sound_ = speed_of_sound;
+  for (const Eigenpair &pair : modes) {
+    const double wavenumber = std::sqrt(pair.eigenvalue);
+    eigenvalues_.push_back(pair.eigenvalue);
+    wavenumbers_.push_back(wavenumber);
+    frequencies_.push_back(wavenumber * speed_of_sound / (2.0 * dealii::numbers::PI));
+  }
+  output_path_ = output_file.string();
+
+  // Output: one pressure field per mode. Plain text keeps the VTU readable
+  // and diffable by the verification harness.
+  dealii::DataOut<dim> data_out;
+  data_out.attach_dof_handler(dof_handler);
+  for (std::size_t i = 0; i < modes.size(); ++i) {
+    data_out.add_data_vector(dof_handler, modes[i].mode,
+                             std::vector<std::string>{"pressure_mode_" + std::to_string(i + 1)});
+  }
+  data_out.build_patches(*mapping, degree);
+
+  dealii::DataOutBase::VtkFlags vtk_flags;
+  vtk_flags.compression_level = dealii::DataOutBase::CompressionLevel::plain_text;
+  data_out.set_flags(vtk_flags);
+
+  if (const std::filesystem::path parent = std::filesystem::path(output_path_).parent_path();
+      !parent.empty()) {
+    std::filesystem::create_directories(parent);
+  }
+  std::ofstream output{std::filesystem::path(output_path_)};
+  if (!output) {
+    throw std::runtime_error("cannot open output file '" + output_path_ + "'");
+  }
+  data_out.write_vtu(output);
+  if (!output) {
+    throw std::runtime_error("failed to write output file '" + output_path_ + "'");
+  }
+}
+
+template class Acoustics<2>;
+template class Acoustics<3>;
+
+} // namespace fem
