@@ -249,6 +249,14 @@ HPC checks are required before a module is described as "MPI-ready" in release
 notes. They are not required for the first serial `prototype` label unless the
 module's acceptance criteria include parallel execution.
 
+Implemented so far: `solvers.mpi_elasticity` (label `mpi`, run with
+`mpiexec -n 2`) covers HPC-MPI-01/02 and HPC-IO-01 for static structural on
+`fixtures/3d/plate_from_step.msh`. The MPI-parallel `ParallelElasticity`
+solver is compared with the serial `LinearElasticity` backend (strain energy
+and nodal displacement field, rel <= 1e-5) and with itself on
+`MPI_COMM_SELF` (1 vs N ranks, rel <= 1e-8); the PVTU record and its pieces
+are checked for the displacement and von Mises fields.
+
 ## 7. CI gates
 
 | Gate | When | Runs | Blocking |

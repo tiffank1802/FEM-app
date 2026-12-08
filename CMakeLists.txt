@@ -161,6 +161,28 @@ if(FEM_WITH_DEALII)
         PROPERTIES LABELS "structural" TIMEOUT 600
       )
 
+      # MPI-parallel elasticity on the same plate fixture as the serial
+      # solver. Runs with 2 ranks and checks serial/parallel agreement and
+      # 1-rank vs 2-rank independence. See tests/test_mpi_elasticity.cc.
+      if(DEAL_II_WITH_MPI AND DEAL_II_MPIEXEC)
+        find_package(ZLIB REQUIRED)
+        add_executable(test_mpi_elasticity tests/test_mpi_elasticity.cc)
+        target_link_libraries(test_mpi_elasticity fem_solvers ZLIB::ZLIB)
+        target_compile_definitions(test_mpi_elasticity PRIVATE
+          FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+        )
+        deal_ii_setup_target(test_mpi_elasticity)
+        add_test(NAME solvers.mpi_elasticity
+          COMMAND ${DEAL_II_MPIEXEC} ${DEAL_II_MPIEXEC_NUMPROC_FLAG} 2
+                  ${DEAL_II_MPIEXEC_PREFLAGS}
+                  $<TARGET_FILE:test_mpi_elasticity>
+                  ${DEAL_II_MPIEXEC_POSTFLAGS}
+        )
+        set_tests_properties(solvers.mpi_elasticity
+          PROPERTIES LABELS "mpi" TIMEOUT 900
+        )
+      endif()
+
       add_executable(test_plasticity tests/test_plasticity.cc)
       target_link_libraries(test_plasticity fem_solvers)
       target_compile_definitions(test_plasticity PRIVATE
