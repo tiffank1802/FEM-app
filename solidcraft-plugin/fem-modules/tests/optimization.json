@@ -1,0 +1,10 @@
+{
+  "entry": "optimization",
+  "description": "Exports the box as STEP and writes the optimization study document.",
+  "design": "box.sc",
+  "params": {"study_name": "optimization"},
+  "expect": {
+    "reply": {"result": {"module": "optimization", "status": "queued-for-fem-sidecar", "step": "optimization.step", "study": "optimization.study.json", "mesh": "optimization.msh"}},
+    "files": ["fem-studies/optimization.study.json"]
+  }
+}

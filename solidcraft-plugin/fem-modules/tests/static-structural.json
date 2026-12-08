@@ -1,0 +1,10 @@
+{
+  "entry": "static-structural",
+  "description": "Exports the box as STEP and writes the static-structural study document.",
+  "design": "box.sc",
+  "params": {"study_name": "static-structural"},
+  "expect": {
+    "reply": {"result": {"module": "static_structural", "status": "queued-for-fem-sidecar", "step": "static-structural.step", "study": "static-structural.study.json", "mesh": "static-structural.msh"}},
+    "files": ["fem-studies/static-structural.study.json"]
+  }
+}
