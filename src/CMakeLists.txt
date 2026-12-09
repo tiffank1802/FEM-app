@@ -33,6 +33,7 @@ add_library(fem_solvers
   solvers/parallel_modal_analysis.cc
   solvers/plasticity.cc
   solvers/stokes.cc
+  solvers/two_phase_flow.cc
 )
 target_link_libraries(fem_solvers fem_contracts fem_modules fem_io fem_materials)
 deal_ii_setup_target(fem_solvers)

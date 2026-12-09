@@ -346,6 +346,17 @@ if(FEM_WITH_DEALII)
         PROPERTIES LABELS "cfd" TIMEOUT 600
       )
 
+      # Two-phase Darcy flow (step-21): mixed RT/DG pressure-velocity with an
+      # explicit upwind DG saturation transport, verified against the
+      # analytical Buckley-Leverett profile. See tests/test_two_phase_flow.cc.
+      add_executable(test_two_phase_flow tests/test_two_phase_flow.cc)
+      target_link_libraries(test_two_phase_flow fem_solvers)
+      deal_ii_setup_target(test_two_phase_flow)
+      add_test(NAME solvers.two_phase_flow COMMAND test_two_phase_flow)
+      set_tests_properties(solvers.two_phase_flow
+        PROPERTIES LABELS "multiphase" TIMEOUT 600
+      )
+
       add_executable(test_fsi tests/test_fsi.cc)
       target_link_libraries(test_fsi fem_solvers)
       deal_ii_setup_target(test_fsi)
