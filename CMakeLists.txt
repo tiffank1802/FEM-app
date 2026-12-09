@@ -467,6 +467,57 @@ if(FEM_WITH_DEALII)
         )
       endif()
 
+      # MMS verification: manufactured displacement on the unit square with an
+      # exact body force and exact Dirichlet data. See
+      # tests/verification/structural/README.md.
+      add_executable(verify_mms_elasticity
+        tests/verification/structural/verify_mms_elasticity.cc
+      )
+      target_link_libraries(verify_mms_elasticity fem_solvers)
+      deal_ii_setup_target(verify_mms_elasticity)
+      add_test(
+        NAME structural.verification_mms_elasticity
+        COMMAND verify_mms_elasticity ${verification_output_dir}
+      )
+      set_tests_properties(structural.verification_mms_elasticity
+        PROPERTIES LABELS "structural" TIMEOUT 600
+      )
+
+      if(Python3_Interpreter_FOUND)
+        foreach(case mms_elasticity_quad mms_elasticity_simplex)
+          add_test(
+            NAME structural.${case}_l2_convergence
+            COMMAND Python3::Interpreter
+                    ${CMAKE_CURRENT_SOURCE_DIR}/scripts/convergence_table.py
+                    ${verification_output_dir}/${case}.csv
+                    --error-column l2 --expect 2.0 --tol 0.2
+          )
+          add_test(
+            NAME structural.${case}_h1_convergence
+            COMMAND Python3::Interpreter
+                    ${CMAKE_CURRENT_SOURCE_DIR}/scripts/convergence_table.py
+                    ${verification_output_dir}/${case}.csv
+                    --error-column h1 --expect 1.0 --tol 0.2
+          )
+          add_test(
+            NAME structural.${case}_golden
+            COMMAND Python3::Interpreter
+                    ${CMAKE_CURRENT_SOURCE_DIR}/scripts/compare_csv.py
+                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/verification/structural/reference/${case}.csv
+                    ${verification_output_dir}/${case}.csv
+                    --atol 1e-12 --rtol 1e-6
+          )
+          set_tests_properties(
+            structural.${case}_l2_convergence
+            structural.${case}_h1_convergence
+            structural.${case}_golden
+            PROPERTIES
+              LABELS "structural"
+              DEPENDS structural.verification_mms_elasticity
+          )
+        endforeach()
+      endif()
+
       # Thermal verification: 2D steady conduction on the unit square against
       # the Fourier-series solution. See tests/verification/thermal/README.md.
       set(thermal_verification_output_dir
@@ -508,6 +559,57 @@ if(FEM_WITH_DEALII)
             PROPERTIES
               LABELS "thermal"
               DEPENDS thermal.verification_heat_conduction
+          )
+        endforeach()
+      endif()
+
+      # MMS verification: manufactured temperature on the unit cube with an
+      # exact volumetric source and exact Dirichlet data. See
+      # tests/verification/thermal/README.md.
+      add_executable(verify_mms_heat
+        tests/verification/thermal/verify_mms_heat.cc
+      )
+      target_link_libraries(verify_mms_heat fem_solvers)
+      deal_ii_setup_target(verify_mms_heat)
+      add_test(
+        NAME thermal.verification_mms_heat
+        COMMAND verify_mms_heat ${thermal_verification_output_dir}
+      )
+      set_tests_properties(thermal.verification_mms_heat
+        PROPERTIES LABELS "thermal" TIMEOUT 600
+      )
+
+      if(Python3_Interpreter_FOUND)
+        foreach(case mms_heat_quad mms_heat_simplex)
+          add_test(
+            NAME thermal.${case}_l2_convergence
+            COMMAND Python3::Interpreter
+                    ${CMAKE_CURRENT_SOURCE_DIR}/scripts/convergence_table.py
+                    ${thermal_verification_output_dir}/${case}.csv
+                    --error-column l2 --expect 2.0 --tol 0.2
+          )
+          add_test(
+            NAME thermal.${case}_h1_convergence
+            COMMAND Python3::Interpreter
+                    ${CMAKE_CURRENT_SOURCE_DIR}/scripts/convergence_table.py
+                    ${thermal_verification_output_dir}/${case}.csv
+                    --error-column h1 --expect 1.0 --tol 0.2
+          )
+          add_test(
+            NAME thermal.${case}_golden
+            COMMAND Python3::Interpreter
+                    ${CMAKE_CURRENT_SOURCE_DIR}/scripts/compare_csv.py
+                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/verification/thermal/reference/${case}.csv
+                    ${thermal_verification_output_dir}/${case}.csv
+                    --atol 1e-12 --rtol 1e-6
+          )
+          set_tests_properties(
+            thermal.${case}_l2_convergence
+            thermal.${case}_h1_convergence
+            thermal.${case}_golden
+            PROPERTIES
+              LABELS "thermal"
+              DEPENDS thermal.verification_mms_heat
           )
         endforeach()
       endif()

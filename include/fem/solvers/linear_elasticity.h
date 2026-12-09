@@ -22,11 +22,17 @@ namespace fem {
 /// - `boundary_conditions`: keys are boundary names reported by `MeshMeta`
 ///   (see `MeshReader`), values are `fixed` (zero displacement), `fixed-x`,
 ///   `fixed-y` or `fixed-z` (zero displacement in one component, e.g. a
-///   symmetry plane) or `traction=<value>` (uniform traction in MPa along the
-///   outward normal; a negative value is a pressure).
+///   symmetry plane), `traction=<value>` (uniform traction in MPa along the
+///   outward normal; a negative value is a pressure) or
+///   `displacement=<expression>` (prescribed displacement, one `;` separated
+///   component per coordinate, e.g. `sin(pi*x);cos(pi*y)`). Expressions use
+///   the deal.II FunctionParser syntax with the position variables `x`, `y`,
+///   `z` and the constant `pi`.
 /// - `solver_parameters`: optional `degree` (default 1), `output` (VTU path,
 ///   defaults to the mesh path with a `.vtu` extension), `max_iterations`
-///   (default 1000) and `tolerance` (relative CG residual, default `1e-9`).
+///   (default 1000), `tolerance` (relative CG residual, default `1e-9`) and
+///   `source` (body force b in `-div(sigma) = b`, one `;` separated component
+///   per coordinate; default none).
 ///
 /// Mesh coordinates are assumed to be in millimetres, matching the fixture
 /// unit (`MeshMeta::unit == "mm"`). In 2d the model is plane strain.

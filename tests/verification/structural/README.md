@@ -60,6 +60,52 @@ Evidence for the verification matrix in `docs/verification.md` (section 5.1).
   convergence check uses a tolerance of 0.15 instead of the harness default
   of 0.1.
 
+## STR-MMS-01 - manufactured displacement on the unit square
+
+- Problem: unit square `[0,1]^2`, plane strain, `E = 1000 MPa`, `nu = 0.25`
+  (so `lambda = mu = 400 MPa`), body force `b` and Dirichlet data on all four
+  edges.
+- Exact solution:
+
+  ```
+  u_x = sin(pi x)      u_y = cos(pi y)
+  ```
+
+  With `sigma = lambda div(u) I + 2 mu eps(u)` and
+  `div(u) = pi (cos(pi x) - sin(pi y))` the only non-zero stress
+  derivatives are
+
+  ```
+  d sigma_xx / dx = -pi^2 (lambda + 2 mu) sin(pi x)
+  d sigma_yy / dy = -pi^2 (lambda + 2 mu) cos(pi y)
+  ```
+
+  (the shear stress vanishes), so the manufactured body force is
+
+  ```
+  b = -div(sigma) = pi^2 (lambda + 2 mu) (sin(pi x), cos(pi y)).
+  ```
+
+- Provenance: standard MMS construction (Salari & Knupp, SAND2000-1444;
+  Roache, *Verification and Validation*). The stress derivatives follow from
+  the plane-strain Hooke law used by the solver (see
+  `src/solvers/linear_elasticity.cc`); the body force is not fitted to the
+  numerical result.
+- Meshes: structured `n x n` grid on the unit square, `h = 1/n`, levels
+  `n = 4, 8, 16, 32`. Both cell families supported by the solver are run:
+  quadrilaterals (`FE_Q`, `mms_elasticity_quad.csv`) and triangles
+  (`FE_SimplexP`, `mms_elasticity_simplex.csv`).
+- Errors: displacement `L2` norm and
+  `H1 = sqrt(L2^2 + ||grad(u_h - u_exact)||_L2^2)`, integrated over the VTU
+  cells with a 4-point Gauss rule.
+- Expected order: **2 for P1 in L2 and 1 in H1** for the smooth exact
+  solution (Brenner & Scott, chapters 4-5). Checked with
+  `convergence_table.py --error-column l2 --expect 2.0 --tol 0.2` and
+  `--error-column h1 --expect 1.0 --tol 0.2`.
+- Tolerance rationale: the coarsest pair is pre-asymptotic; 0.2 accepts that
+  while still rejecting a wrong body force, boundary data or error norm
+  (those leave an O(1) error and an order near 0).
+
 ## Golden files
 
 `reference/*.csv` are the tables produced by the program in the deal.II
@@ -69,6 +115,7 @@ container. They are compared with `compare_csv.py`:
 |---|---|---|
 | `lame_quad.csv`, `lame_simplex.csv` | `h`, `energy`, `error` | `--atol 1e-12 --rtol 1e-4` |
 | `tension_patch.csv` | `quantity`, `exact`, `computed`, `rel_error` | `--atol 1e-12 --rtol 1e-6` |
+| `mms_elasticity_quad.csv`, `mms_elasticity_simplex.csv` | `h`, `l2`, `h1`, `order_l2`, `order_h1` | `--atol 1e-12 --rtol 1e-6` |
 
 The Lame tolerance is looser because the `error` column is a small
 difference of `O(1)` energies: CG stops at a `1e-12` relative residual, which

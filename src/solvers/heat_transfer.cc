@@ -4,6 +4,8 @@
 #include <fem/materials/material_card.h>
 
 #include <deal.II/base/function_lib.h>
+#include <deal.II/base/function_parser.h>
+#include <deal.II/base/numbers.h>
 #include <deal.II/base/quadrature.h>
 #include <deal.II/base/quadrature_lib.h>
 #include <deal.II/dofs/dof_handler.h>
@@ -82,6 +84,37 @@ unsigned int parse_positive_integer(const std::string &text, const std::string &
   return static_cast<unsigned int>(value);
 }
 
+/// Position variable names understood by the expression parser, one per
+/// coordinate of the mesh.
+template <int dim> std::string coordinate_variables() {
+  if constexpr (dim == 1) {
+    return "x";
+  } else if constexpr (dim == 2) {
+    return "x,y";
+  } else {
+    return "x,y,z";
+  }
+}
+
+/// Initializes @p function (already sized to its number of components) from
+/// an expression string.
+///
+/// The syntax is the one of deal.II's FunctionParser (muparser): arithmetic,
+/// `sin`/`cos`/`exp`/... , the position variables `x`, `y`, `z` and the
+/// constant `pi`. Vector-valued expressions separate their components with
+/// `;`.
+template <int dim>
+void initialize_expression(dealii::FunctionParser<dim> &function,
+                           const std::string &expression, const std::string &what) {
+  const std::map<std::string, double> constants{{"pi", dealii::numbers::PI}};
+  try {
+    function.initialize(coordinate_variables<dim>(), expression, constants);
+  } catch (const std::exception &error) {
+    throw std::runtime_error(what + ": invalid expression '" + expression +
+                             "': " + error.what());
+  }
+}
+
 /// Thermal conductivity in W/m/K.
 ///
 /// The value is parsed by MaterialCard so the backend shares the unit
@@ -144,12 +177,13 @@ double parse_material(const Study &study) {
 
 /// Boundary conditions resolved from names to mesh boundary ids.
 struct BoundaryConditions {
-  /// Dirichlet temperature in K.
-  std::map<dealii::types::boundary_id, double> temperature;
+  /// Dirichlet temperature in K, as an expression of the position.
+  std::map<dealii::types::boundary_id, std::string> temperature;
   /// Uniform normal heat flux in W/m^2 added to the right-hand side.
   std::map<dealii::types::boundary_id, double> flux;
 };
 
+template <int dim>
 BoundaryConditions parse_boundary_conditions(const Study &study, const MeshMeta &meta) {
   std::map<std::string, dealii::types::boundary_id> id_by_name;
   for (const auto &[id, name] : meta.boundary_names) {
@@ -180,17 +214,23 @@ BoundaryConditions parse_boundary_conditions(const Study &study, const MeshMeta 
 
     const std::string spec = trim(value);
     if (spec == "fixed") {
-      conditions.temperature[id] = 0.0;
+      conditions.temperature[id] = "0";
     } else if (spec.starts_with(temperature_prefix)) {
-      conditions.temperature[id] =
-          parse_double(trim(spec.substr(temperature_prefix.size())),
-                       "boundary '" + name + "' temperature");
+      const std::string expression = trim(spec.substr(temperature_prefix.size()));
+      if (expression.empty()) {
+        throw std::runtime_error("boundary '" + name + "' temperature is empty");
+      }
+      // Validate the expression now so the error names the boundary.
+      dealii::FunctionParser<dim> validation(1);
+      initialize_expression<dim>(validation, expression,
+                                 "boundary '" + name + "' temperature");
+      conditions.temperature[id] = expression;
     } else if (spec.starts_with(flux_prefix)) {
       conditions.flux[id] = parse_double(trim(spec.substr(flux_prefix.size())),
                                         "boundary '" + name + "' flux");
     } else {
       throw std::runtime_error("boundary '" + name + "' has unsupported condition '" + value +
-                               "' (expected 'fixed', 'temperature=<value>' or 'flux=<value>')");
+                               "' (expected 'fixed', 'temperature=<expression>' or 'flux=<value>')");
     }
   }
   return conditions;
@@ -282,11 +322,11 @@ template <int dim> void HeatTransfer<dim>::solve() {
   const bool simplex = has_simplex;
 
   const double conductivity = parse_material(study_);
-  const BoundaryConditions boundary = parse_boundary_conditions(study_, meta);
+  const BoundaryConditions boundary = parse_boundary_conditions<dim>(study_, meta);
   if (boundary.temperature.empty()) {
     throw std::runtime_error(
         "heat transfer needs at least one Dirichlet boundary condition "
-        "('fixed' or 'temperature=<value>')");
+        "('fixed' or 'temperature=<expression>')");
   }
 
   unsigned int degree = 1;
@@ -308,6 +348,14 @@ template <int dim> void HeatTransfer<dim>::solve() {
       throw std::runtime_error("solver parameter 'tolerance' must be in (0, 1), got " +
                                found->second);
     }
+  }
+
+  // Optional volumetric heat source f in -div(k grad T) = f, in W/m^3.
+  std::unique_ptr<dealii::FunctionParser<dim>> heat_source;
+  if (const auto found = study_.solver_parameters.find("source");
+      found != study_.solver_parameters.end()) {
+    heat_source = std::make_unique<dealii::FunctionParser<dim>>(1);
+    initialize_expression<dim>(*heat_source, found->second, "solver parameter 'source'");
   }
 
   std::filesystem::path output_file(study_.mesh_path);
@@ -341,8 +389,9 @@ template <int dim> void HeatTransfer<dim>::solve() {
   dof_handler.distribute_dofs(*fe);
 
   dealii::AffineConstraints<double> constraints;
-  for (const auto &[id, value] : boundary.temperature) {
-    const dealii::Functions::ConstantFunction<dim> prescribed(value);
+  for (const auto &[id, expression] : boundary.temperature) {
+    dealii::FunctionParser<dim> prescribed(1);
+    initialize_expression<dim>(prescribed, expression, "boundary temperature");
     dealii::VectorTools::interpolate_boundary_values(*mapping, dof_handler, id, prescribed,
                                                     constraints);
   }
@@ -359,6 +408,7 @@ template <int dim> void HeatTransfer<dim>::solve() {
 
   dealii::FEValues<dim> fe_values(*mapping, *fe, *quadrature,
                                  dealii::update_values | dealii::update_gradients |
+                                     dealii::update_quadrature_points |
                                      dealii::update_JxW_values);
   const unsigned int dofs_per_cell = fe->n_dofs_per_cell();
   const unsigned int n_q_points = fe_values.n_quadrature_points;
@@ -380,6 +430,12 @@ template <int dim> void HeatTransfer<dim>::solve() {
           cell_matrix(i, j) += conductivity *
                                (fe_values.shape_grad(i, q) * fe_values.shape_grad(j, q)) *
                                fe_values.JxW(q);
+        }
+      }
+      if (heat_source) {
+        const double source_value = heat_source->value(fe_values.quadrature_point(q));
+        for (unsigned int i = 0; i < dofs_per_cell; ++i) {
+          cell_rhs(i) += source_value * fe_values.shape_value(i, q) * fe_values.JxW(q);
         }
       }
     }

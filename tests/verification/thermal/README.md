@@ -59,6 +59,48 @@ the deal.II `HeatTransfer` solver and writes the CSV tables consumed by
   order 2 for P1 in L2 assumes a smooth solution and does not apply to this
   benchmark; a manufactured-solution case is the right place to check order 2.
 
+## THM-MMS-01 - manufactured temperature on the unit cube
+
+- Problem: unit cube `[0,1]^3`, `k = 1 W/m/K`, volumetric source `f` and
+  Dirichlet data on all six faces.
+- Exact solution:
+
+  ```
+  T(x, y, z) = sin(pi x) sin(pi y) sin(pi z) + x
+  ```
+
+  The `x` term is harmonic (`Delta x = 0`), so the manufactured source is
+
+  ```
+  f = -div(k grad T) = 3 pi^2 sin(pi x) sin(pi y) sin(pi z).
+  ```
+
+  The offset is deliberate: the pure sine vanishes on the boundary and would
+  only exercise homogeneous Dirichlet data. With `+ x` the boundary data is a
+  non-constant expression, which exercises `temperature=<expression>` and the
+  source term `source` together.
+- Provenance: standard MMS construction (Salari & Knupp, *Code Verification by
+  the Method of Manufactured Solutions*, SAND2000-1444; Roache,
+  *Verification and Validation in Computational Science and Engineering*). The
+  source is obtained by substituting the exact solution into the PDE; it is
+  not fitted to the numerical result.
+- Meshes: structured `n x n x n` grids on the unit cube, `h = 1/n`, levels
+  `n = 4, 8, 16`. Both cell families supported by the solver are run:
+  hexahedra (`FE_Q`, `mms_heat_quad.csv`) and tetrahedra (`FE_SimplexP`,
+  `mms_heat_simplex.csv`, six Kuhn tetrahedra per cube).
+- Errors: `L2 = ||T_h - T_exact||_L2` and
+  `H1 = sqrt(L2^2 + ||grad(T_h - T_exact)||_L2^2)`, integrated over the VTU
+  cells with a 4-point Gauss rule (Duffy-collapsed on tetrahedra).
+- Expected order: **2 for P1 in L2 and 1 in H1** - the exact solution is
+  smooth, so the standard Aubin-Nitsche and Cea estimates apply (Brenner &
+  Scott, *The Mathematical Theory of Finite Element Methods*, 3rd ed.,
+  chapters 4-5). Checked with `convergence_table.py --error-column l2
+  --expect 2.0 --tol 0.2` and `--error-column h1 --expect 1.0 --tol 0.2`.
+- Tolerance rationale: the order check runs on every consecutive pair, and the
+  coarsest level is pre-asymptotic; 0.2 accepts that while still rejecting a
+  wrong source, boundary data or error norm (those leave an O(1) error and an
+  order near 0).
+
 ## Golden files
 
 `reference/*.csv` are the tables produced by the program in the deal.II
@@ -67,14 +109,15 @@ container. They are compared with `compare_csv.py`:
 | File | Columns | Tolerance |
 |---|---|---|
 | `conduction_quad.csv`, `conduction_simplex.csv` | `h`, `error`, `order` | `--atol 1e-12 --rtol 1e-6` |
+| `mms_heat_quad.csv`, `mms_heat_simplex.csv` | `h`, `l2`, `h1`, `order_l2`, `order_h1` | `--atol 1e-12 --rtol 1e-6` |
 
-The `order` column is a log ratio of consecutive errors; it stays well inside
+The `order` columns are log ratios of consecutive errors; they stay well inside
 the tolerance because the solver is deterministic (CG tolerance `1e-12`).
 
 Regenerate the golden files after an intentional change:
 
 ```sh
-scripts/dealii-container.sh bash -lc './build-dealii/verify_heat_conduction build-dealii/verification/thermal && cp build-dealii/verification/thermal/*.csv tests/verification/thermal/reference/'
+scripts/dealii-container.sh bash -lc './build-dealii/verify_heat_conduction build-dealii/verification/thermal && ./build-dealii/verify_mms_heat build-dealii/verification/thermal && cp build-dealii/verification/thermal/*.csv tests/verification/thermal/reference/'
 ```
 
 Run only these tests:
