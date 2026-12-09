@@ -277,6 +277,20 @@ matrices, the fixed dofs are eliminated, and the free block is solved with
 SLEPc Krylov-Schur around a shift-invert transformation at zero (inner
 solves: PETSc's direct LU, MUMPS or SuperLU_DIST on several ranks).
 
+`solvers.mpi_stokes` (label `mpi`, `mpiexec -n 2`) covers HPC-MPI-01/02 and
+HPC-IO-01 for incompressible flow on the Poiseuille channel benchmark of
+`tests/test_stokes.cc` (body-force-driven channel, no-slip walls, parabolic
+inlet, zero-pressure outlet). `ParallelStokes` solves the Taylor-Hood
+saddle-point system with PETSc's MUMPS interface
+(`PETScWrappers::SparseDirectMUMPS`, LU pivoting for the indefinite matrix).
+The test recomputes the velocity L2 error of the distributed solution against
+the exact parabolic profile (`<= 1e-9` of the exact norm), compares the
+velocity, pressure, divergence and outflow of `ParallelStokes` with the serial
+`Stokes` backend (rel <= 1e-6, abs <= 1e-8) and with a 1-rank solve on
+`MPI_COMM_SELF` (rel <= 1e-8); the PVTU record and its pieces are checked for
+the velocity, pressure and velocity magnitude fields. A no-flow case exercises
+the parallel pressure gauge pin.
+
 No extra `mpiexec` flags are needed for 2 ranks in the deal.II container
 (OpenMPI, 4 slots): the CTest command is plain `mpiexec -n 2`. Pass
 `--oversubscribe` when asking for more ranks than slots (for example `-n 8` on

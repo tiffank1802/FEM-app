@@ -221,6 +221,24 @@ if(FEM_WITH_DEALII)
         set_tests_properties(solvers.mpi_modal
           PROPERTIES LABELS "mpi" TIMEOUT 900
         )
+
+        # MPI-parallel Stokes on the Poiseuille channel benchmark of the
+        # serial test. Runs with 2 ranks and checks the velocity L2 error
+        # against the exact profile, agreement with the serial Stokes
+        # backend and 1-rank vs 2-rank independence.
+        # See tests/test_mpi_stokes.cc.
+        add_executable(test_mpi_stokes tests/test_mpi_stokes.cc)
+        target_link_libraries(test_mpi_stokes fem_solvers)
+        deal_ii_setup_target(test_mpi_stokes)
+        add_test(NAME solvers.mpi_stokes
+          COMMAND ${DEAL_II_MPIEXEC} ${DEAL_II_MPIEXEC_NUMPROC_FLAG} 2
+                  ${DEAL_II_MPIEXEC_PREFLAGS}
+                  $<TARGET_FILE:test_mpi_stokes>
+                  ${DEAL_II_MPIEXEC_POSTFLAGS}
+        )
+        set_tests_properties(solvers.mpi_stokes
+          PROPERTIES LABELS "mpi" TIMEOUT 900
+        )
       endif()
 
       add_executable(test_plasticity tests/test_plasticity.cc)
