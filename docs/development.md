@@ -42,7 +42,9 @@ scripts/dealii-container.sh bash -lc "c++ --version"
 ```
 
 It uses the Docker context `colima` by default; override with
-`FEM_DOCKER_CONTEXT` and the image with `FEM_DEALII_IMAGE`.
+`FEM_DOCKER_CONTEXT` and the image with `FEM_DEALII_IMAGE`. The default build
+uses two jobs (`FEM_BUILD_JOBS` overrides it) because the SLEPc/parallel-modal
+translation unit can exhaust an 8 GB Docker VM with four jobs.
 
 ### macOS
 

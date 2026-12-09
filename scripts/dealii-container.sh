@@ -11,7 +11,7 @@ cmake -S . -B build-dealii \
   -DFEM_REQUIRE_DEALII=ON \
   -DFEM_BUILD_UI=OFF \
   -DCMAKE_BUILD_TYPE=Release && \
-cmake --build build-dealii --parallel 4 && \
+cmake --build build-dealii --parallel ${FEM_BUILD_JOBS:-2} && \
 ctest --test-dir build-dealii --output-on-failure"
 fi
 
