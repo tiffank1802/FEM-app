@@ -27,6 +27,9 @@ target_link_libraries(fem_httplib INTERFACE Threads::Threads)
 add_library(fem_modules src/modules/module_catalog.cc)
 target_link_libraries(fem_modules PUBLIC fem_contracts)
 
+add_library(fem_commands src/commands/command_registry.cc)
+target_link_libraries(fem_commands PUBLIC fem_contracts)
+
 add_library(fem_backends src/backends/backend_registry.cc)
 target_link_libraries(fem_backends PUBLIC fem_contracts fem_modules)
 
@@ -129,6 +132,11 @@ if(BUILD_TESTING)
   target_link_libraries(test_study_json PRIVATE fem_study)
   add_test(NAME study.json COMMAND test_study_json)
   set_tests_properties(study.json PROPERTIES LABELS "contracts")
+
+  add_executable(test_command_registry tests/test_command_registry.cc)
+  target_link_libraries(test_command_registry PRIVATE fem_commands)
+  add_test(NAME commands.registry COMMAND test_command_registry)
+  set_tests_properties(commands.registry PROPERTIES LABELS "contracts")
 
   add_executable(test_project tests/test_project.cc)
   target_link_libraries(test_project PRIVATE fem_project)
