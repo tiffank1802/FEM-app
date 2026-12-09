@@ -256,6 +256,23 @@ if(FEM_WITH_DEALII)
         set_tests_properties(solvers.mpi_stokes
           PROPERTIES LABELS "mpi" TIMEOUT 900
         )
+
+        # MPI-parallel J2 plasticity on the uniaxial bar of the serial
+        # plasticity test. Runs with 2 ranks and compares the stress-strain
+        # response and the displacement norm with the serial Plasticity
+        # backend, and 1-rank vs 2-rank. See tests/test_mpi_plasticity.cc.
+        add_executable(test_mpi_plasticity tests/test_mpi_plasticity.cc)
+        target_link_libraries(test_mpi_plasticity fem_solvers)
+        deal_ii_setup_target(test_mpi_plasticity)
+        add_test(NAME solvers.mpi_plasticity
+          COMMAND ${DEAL_II_MPIEXEC} ${DEAL_II_MPIEXEC_NUMPROC_FLAG} 2
+                  ${DEAL_II_MPIEXEC_PREFLAGS}
+                  $<TARGET_FILE:test_mpi_plasticity>
+                  ${DEAL_II_MPIEXEC_POSTFLAGS}
+        )
+        set_tests_properties(solvers.mpi_plasticity
+          PROPERTIES LABELS "mpi" TIMEOUT 900
+        )
       endif()
 
       add_executable(test_plasticity tests/test_plasticity.cc)
