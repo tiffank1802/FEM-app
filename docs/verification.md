@@ -257,6 +257,18 @@ and nodal displacement field, rel <= 1e-5) and with itself on
 `MPI_COMM_SELF` (1 vs N ranks, rel <= 1e-8); the PVTU record and its pieces
 are checked for the displacement and von Mises fields.
 
+`solvers.mpi_heat_transfer` (label `mpi`, `mpiexec -n 2`) covers HPC-MPI-01/02
+and HPC-IO-01 for steady thermal conduction on the same plate fixture (bottom
+fixed at 0 K, top flux 10 W/m^2, k = 1 W/m/K). `ParallelHeatTransfer` is
+compared with the serial `HeatTransfer` backend (temperature L2 norm, rel <=
+1e-5) and with itself on `MPI_COMM_SELF` (1 vs N ranks, rel <= 1e-8); the PVTU
+record and its pieces are checked for the temperature field.
+
+No extra `mpiexec` flags are needed for 2 ranks in the deal.II container
+(OpenMPI, 4 slots): the CTest command is plain `mpiexec -n 2`. Pass
+`--oversubscribe` when asking for more ranks than slots (for example `-n 8` on
+4 cores), and `--allow-run-as-root` only when the container runs as root.
+
 ## 7. CI gates
 
 | Gate | When | Runs | Blocking |

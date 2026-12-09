@@ -181,6 +181,26 @@ if(FEM_WITH_DEALII)
         set_tests_properties(solvers.mpi_elasticity
           PROPERTIES LABELS "mpi" TIMEOUT 900
         )
+
+        # MPI-parallel steady heat conduction on the plate fixture: bottom
+        # fixed at 0 K, top flux 10 W/m^2, k = 1 W/m/K. Runs with 2 ranks and
+        # checks agreement with the serial HeatTransfer backend and 1-rank vs
+        # 2-rank independence. See tests/test_mpi_heat_transfer.cc.
+        add_executable(test_mpi_heat_transfer tests/test_mpi_heat_transfer.cc)
+        target_link_libraries(test_mpi_heat_transfer fem_solvers)
+        target_compile_definitions(test_mpi_heat_transfer PRIVATE
+          FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+        )
+        deal_ii_setup_target(test_mpi_heat_transfer)
+        add_test(NAME solvers.mpi_heat_transfer
+          COMMAND ${DEAL_II_MPIEXEC} ${DEAL_II_MPIEXEC_NUMPROC_FLAG} 2
+                  ${DEAL_II_MPIEXEC_PREFLAGS}
+                  $<TARGET_FILE:test_mpi_heat_transfer>
+                  ${DEAL_II_MPIEXEC_POSTFLAGS}
+        )
+        set_tests_properties(solvers.mpi_heat_transfer
+          PROPERTIES LABELS "mpi" TIMEOUT 900
+        )
       endif()
 
       add_executable(test_plasticity tests/test_plasticity.cc)
