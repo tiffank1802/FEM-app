@@ -21,11 +21,20 @@ export component MainWindow inherits Window {
     in-out property <string> module-status: "prototype";
     in-out property <[WorkflowStep]> steps;
 
+    // Results step: the C++ side loads the result file and fills these.
+    in-out property <string> result-path: "tests/data/result.json";
+    in-out property <string> result-backend: "-";
+    in-out property <string> result-status: "no results";
+    in-out property <string> result-iterations: "-";
+    in-out property <[string]> result-outputs;
+    in-out property <string> result-error: "";
+
     callback open-step();
     callback run-solver();
     callback export-mesh();
     callback module-selected(string);
     callback edit-in-solidcraft();
+    callback load-results();
 
     VerticalLayout {
         Rectangle {
@@ -138,6 +147,15 @@ export component MainWindow inherits Window {
                 vertical-stretch: 1;
                 step: current-step;
                 module-status: module-status;
+                result-path <=> root.result-path;
+                result-backend: root.result-backend;
+                result-status: root.result-status;
+                result-iterations: root.result-iterations;
+                result-outputs: root.result-outputs;
+                result-error: root.result-error;
+                load-results => {
+                    root.load-results();
+                }
             }
         }
 

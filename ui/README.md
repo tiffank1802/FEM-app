@@ -25,10 +25,12 @@ ui/
   stub_fem_service.h/.cc    status-only backend used until the solver lands
   remote_fem_service.h/.cc  web backend stub: reports "remote solver not configured"
   local_fem_service.h/.cc   deal.II-backed backend (mesh metadata + linear elasticity)
+  result_summary.h/.cc      reader for the sidecar <study>.result.json
   job_runner.h/.cc          worker thread + UI-thread completion posting
   main.cc                   C++ entry point, wires callbacks to a FemService
   test_stub_fem_service.cc  contract test for the stub
   test_remote_fem_service.cc  contract test for the web stub
+  test_result_summary.cc    tests for the result summary reader
   web/                      Emscripten page and build notes
 ```
 
@@ -186,6 +188,28 @@ the Geometry step is active. It names the CAD source
 
 The coverage study is `docs/ansys-coverage.md`; the scope decision is
 `docs/adr/0006-modular-workbench.md`.
+
+## Results panel
+
+Step 5 of the properties panel shows the outcome of a solved study. The
+`fem_sidecar` writes `<study>.result.json` (`apps/fem_sidecar/main.cc`) with the
+study path, backend id, status (`done`/`failed`), an optional iteration count,
+the output files and, on failure, an error message.
+
+`result_summary.h/.cc` reads that document with the workbench JSON reader
+(`fem/io/json.h`): `result_summary_from_json(std::istream&)` and
+`result_summary_from_file(path)`. Malformed JSON, a missing required field
+(`study`, `backend`, `status`, `outputs`) and wrong field types are rejected
+with a `std::runtime_error`; `iterations` and `error` are optional.
+
+The panel has a path `LineEdit` (default `tests/data/result.json`), a
+**Load results** button and read-only fields for backend, status, iterations,
+the output file list and the error. The `load-results` callback in `main.cc`
+reads the file on the UI thread (it is small) and pushes the values into the
+window's `result-*` properties; a parse error is shown in the panel and in the
+status bar. `tests/data/result.json` (done) and `tests/data/result_failed.json`
+(failed) are the fixtures; `ui/test_result_summary.cc` covers both plus
+malformed JSON, missing fields and wrong types (label `ui`).
 
 ## Platform strategy
 

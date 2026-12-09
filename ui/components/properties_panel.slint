@@ -1,5 +1,5 @@
 import { Theme } from "../theme.slint";
-import { CheckBox, LineEdit } from "std-widgets.slint";
+import { Button, CheckBox, LineEdit } from "std-widgets.slint";
 
 export component PropertiesPanel inherits Rectangle {
     in property <int> step: 0;
@@ -13,6 +13,16 @@ export component PropertiesPanel inherits Rectangle {
     in-out property <bool> fix-bottom: true;
     in-out property <bool> fix-left: true;
     in-out property <bool> load-right: false;
+
+    // Results step. The C++ side loads the file and fills the display
+    // properties; the path is edited here.
+    in-out property <string> result-path: "tests/data/result.json";
+    in property <string> result-backend: "-";
+    in property <string> result-status: "no results";
+    in property <string> result-iterations: "-";
+    in property <[string]> result-outputs;
+    in property <string> result-error: "";
+    callback load-results();
 
     width: 300px;
     background: Theme.panel;
@@ -87,9 +97,51 @@ export component PropertiesPanel inherits Rectangle {
         }
 
         if step == 5: VerticalLayout {
-            spacing: 4px;
-            Text { text: "No results yet"; color: Theme.text; font-size: 12px; }
-            Text { text: "Run the solver to fill this panel."; color: Theme.text-muted; font-size: 11px; }
+            spacing: 6px;
+
+            Text { text: "Result file"; color: Theme.text-muted; font-size: 11px; }
+            LineEdit { text <=> result-path; }
+            Button {
+                text: "Load results";
+                clicked => { root.load-results(); }
+            }
+
+            Text {
+                text: "Backend: " + result-backend;
+                color: Theme.text;
+                font-size: 12px;
+            }
+            Text {
+                text: "Status: " + result-status;
+                color: result-status == "failed" ? Theme.danger : Theme.text;
+                font-size: 12px;
+                font-weight: 600;
+            }
+            Text {
+                text: "Iterations: " + result-iterations;
+                color: Theme.text-muted;
+                font-size: 11px;
+            }
+
+            Text { text: "Output files"; color: Theme.text-muted; font-size: 11px; }
+            if result-outputs.length == 0: Text {
+                text: "none";
+                color: Theme.text-muted;
+                font-size: 11px;
+            }
+            for output in result-outputs: Text {
+                text: output;
+                color: Theme.text;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+
+            if result-error != "": Text {
+                text: "Error: " + result-error;
+                color: Theme.danger;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
         }
 
         Rectangle {
