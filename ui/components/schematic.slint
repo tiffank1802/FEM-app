@@ -1,0 +1,116 @@
+import { Theme } from "../theme.slint";
+import { ScrollView } from "std-widgets.slint";
+
+/// One workflow step of the active study, drawn as a schematic card.
+///
+/// `id` is the tree node id ("step:<study>:<index>") so a card click selects
+/// the same node as the project tree.
+export struct StepCard {
+    id: string,
+    number: string,
+    title: string,
+    subtitle: string,
+}
+
+/// Vertical schematic of the active study: one card per workflow step.
+export component Schematic inherits Rectangle {
+    in property <string> study-name: "";
+    in property <string> module-name: "";
+    in property <[StepCard]> cards;
+    in property <string> selected-id: "";
+    callback step-selected(string);
+
+    width: 232px;
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    VerticalLayout {
+        padding: 10px;
+        spacing: 6px;
+
+        Text {
+            text: "SCHEMATIC";
+            color: Theme.text-muted;
+            font-size: 11px;
+            font-weight: 700;
+        }
+        Text {
+            text: study-name == "" ? "No study selected" : study-name;
+            color: Theme.text;
+            font-size: 13px;
+            font-weight: 600;
+            wrap: word-wrap;
+        }
+        Text {
+            text: module-name;
+            color: Theme.text-muted;
+            font-size: 10px;
+        }
+
+        ScrollView {
+            vertical-stretch: 1;
+
+            VerticalLayout {
+                spacing: 6px;
+
+                for card in cards: Rectangle {
+                    height: 50px;
+                    border-radius: Theme.radius;
+                    background: card.id == selected-id ? Theme.accent-soft : Theme.panel-alt;
+                    border-width: 1px;
+                    border-color: card.id == selected-id ? Theme.accent : Theme.border;
+
+                    HorizontalLayout {
+                        padding: 6px;
+                        spacing: 8px;
+
+                        Rectangle {
+                            width: 22px;
+                            height: 22px;
+                            border-radius: 11px;
+                            background: card.id == selected-id ? Theme.accent : Theme.panel;
+                            border-width: 1px;
+                            border-color: Theme.border;
+
+                            Text {
+                                width: 100%;
+                                height: 100%;
+                                text: card.number;
+                                color: Theme.text;
+                                font-size: 10px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        VerticalLayout {
+                            vertical-stretch: 1;
+                            alignment: center;
+                            spacing: 1px;
+
+                            Text {
+                                text: card.title;
+                                color: Theme.text;
+                                font-size: 12px;
+                                font-weight: 600;
+                            }
+                            Text {
+                                text: card.subtitle;
+                                color: Theme.text-muted;
+                                font-size: 10px;
+                            }
+                        }
+                    }
+
+                    card-touch := TouchArea {
+                        clicked => {
+                            step-selected(card.id);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
