@@ -67,6 +67,7 @@ Work briefs are in `docs/tasks/`.
 
 - [Development guide](docs/development.md)
 - [ANSYS module coverage study](docs/ansys-coverage.md)
+- [UX and API roadmap](docs/ux-api-roadmap.md)
 - [ADR 0001: mesh pipeline](docs/adr/0001-mesh-pipeline.md)
 - [ADR 0002: simplex vs hex](docs/adr/0002-simplex-vs-hex.md)
 - [ADR 0003: dependencies](docs/adr/0003-dependencies.md)
