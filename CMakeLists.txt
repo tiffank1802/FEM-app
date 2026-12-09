@@ -201,6 +201,26 @@ if(FEM_WITH_DEALII)
         set_tests_properties(solvers.mpi_heat_transfer
           PROPERTIES LABELS "mpi" TIMEOUT 900
         )
+
+        # MPI-parallel modal analysis on the plate fixture, every boundary
+        # clamped. Runs with 2 ranks and compares the first three frequencies
+        # with the serial ModalAnalysis backend and with a 1-rank solve.
+        # See tests/test_mpi_modal_analysis.cc.
+        add_executable(test_mpi_modal_analysis tests/test_mpi_modal_analysis.cc)
+        target_link_libraries(test_mpi_modal_analysis fem_solvers)
+        target_compile_definitions(test_mpi_modal_analysis PRIVATE
+          FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+        )
+        deal_ii_setup_target(test_mpi_modal_analysis)
+        add_test(NAME solvers.mpi_modal
+          COMMAND ${DEAL_II_MPIEXEC} ${DEAL_II_MPIEXEC_NUMPROC_FLAG} 2
+                  ${DEAL_II_MPIEXEC_PREFLAGS}
+                  $<TARGET_FILE:test_mpi_modal_analysis>
+                  ${DEAL_II_MPIEXEC_POSTFLAGS}
+        )
+        set_tests_properties(solvers.mpi_modal
+          PROPERTIES LABELS "mpi" TIMEOUT 900
+        )
       endif()
 
       add_executable(test_plasticity tests/test_plasticity.cc)
