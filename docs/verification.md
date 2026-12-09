@@ -136,13 +136,16 @@ deal.II building blocks: `step-26` (heat equation, adaptive, transient),
 | THM-ANA-03 | analytical | 2D steady conduction, unit square, `T = 0` on three sides, `T = 1` on one side | `L2` temperature error vs Fourier sine series | observed order 1.0 +/- 0.05 for P1 (corner-limited; see below), quad and simplex | `tests/verification/thermal/` + `reference/conduction_*.csv` |
 | THM-REG-01 | regression | Uniform temperature field, insulated boundaries | max-min temperature | abs <= 1e-12 | CTest |
 | THM-REG-02 | regression | Energy balance (steady) | integrated flux in = out | rel <= 1e-6 | CTest |
+| THM-RAD-01 | analytical | Two parallel plates, `F = 1`, gray diffuse exchange | net flux vs `sigma (T1^4 - T2^4) / (1/eps1 + 1/eps2 - 1)`, radiosities | rel <= 1e-10 | `tests/test_radiation_heat_transfer.cc` (CTest `solvers.radiation_heat_transfer`) |
+| THM-RAD-02 | regression | Square cavity view factors (Monte Carlo, 20000 rays) | row sums, reciprocity `A_i F_ij = A_j F_ji` | row sums <= 1e-12; reciprocity rel <= 5% | `tests/test_radiation_heat_transfer.cc` |
+| THM-RAD-03 | analytical | 1D conduction-radiation slab with a source, Q2 | top temperature, net flux, reactions vs the exact quadratic | rel <= 1e-6 | `tests/test_radiation_heat_transfer.cc` |
 | THM-XC-01 | cross-code | Same steady/transient case in Code_Aster/CalculiX | temperature field | rel <= 3% | manual record |
 
 Promotion gate: THM-ANA-01, THM-MMS-01, THM-REG-01/02 pass.
 
 Implemented so far: THM-ANA-03 and THM-MMS-01 live in
 `tests/verification/thermal/` (CTest label `thermal`, together with
-`solvers.heat_transfer`). The benchmark THM-ANA-03 solves the unit-square
+`solvers.heat_transfer` and `solvers.radiation_heat_transfer`). The benchmark THM-ANA-03 solves the unit-square
 Laplace problem with `T = 0` on three sides and `T = 1` on the fourth on
 uniformly refined quad and simplex meshes and compares the `L2` temperature
 error with the analytical Fourier series. Because the Dirichlet data jumps at
@@ -153,6 +156,14 @@ manufactured temperature on the unit cube with an exact volumetric source and
 exact Dirichlet data, checking `L2 ~ 2` and `H1 ~ 1` for P1. The derivation,
 provenance and golden-file conventions are documented in
 `tests/verification/thermal/README.md`.
+
+Surface-to-surface radiation (gray diffuse enclosure, radiosity, Monte Carlo
+view factors) is covered by `solvers.radiation_heat_transfer`: THM-RAD-01 is
+the analytical exchange of two plates with `F = 1`, THM-RAD-02 checks that the
+cavity view-factor rows sum to one and that `A_i F_ij = A_j F_ji`, and
+THM-RAD-03 is an exact 1D conduction-radiation balance with a source whose
+quadratic solution Q2 represents exactly, so the temperature, the net flux and
+the boundary reactions can be compared with the closed-form values.
 
 ### 5.4 Acoustics (`acoustics`)
 
