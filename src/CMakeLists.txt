@@ -27,6 +27,7 @@ add_library(fem_solvers
   solvers/magnetostatics3d.cc
   solvers/maxwell.cc
   solvers/modal_analysis.cc
+  solvers/parallel_acoustics.cc
   solvers/parallel_elasticity.cc
   solvers/parallel_heat_transfer.cc
   solvers/parallel_modal_analysis.cc

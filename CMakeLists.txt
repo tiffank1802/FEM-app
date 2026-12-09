@@ -221,6 +221,23 @@ if(FEM_WITH_DEALII)
         set_tests_properties(solvers.mpi_modal
           PROPERTIES LABELS "mpi" TIMEOUT 900
         )
+
+        # MPI-parallel acoustic cavity eigensolver on a unit cube. Runs with 2
+        # ranks and compares the first three eigenvalues with the serial
+        # Acoustics backend and with a 1-rank solve.
+        # See tests/test_mpi_acoustics.cc.
+        add_executable(test_mpi_acoustics tests/test_mpi_acoustics.cc)
+        target_link_libraries(test_mpi_acoustics fem_solvers)
+        deal_ii_setup_target(test_mpi_acoustics)
+        add_test(NAME solvers.mpi_acoustics
+          COMMAND ${DEAL_II_MPIEXEC} ${DEAL_II_MPIEXEC_NUMPROC_FLAG} 2
+                  ${DEAL_II_MPIEXEC_PREFLAGS}
+                  $<TARGET_FILE:test_mpi_acoustics>
+                  ${DEAL_II_MPIEXEC_POSTFLAGS}
+        )
+        set_tests_properties(solvers.mpi_acoustics
+          PROPERTIES LABELS "mpi" TIMEOUT 900
+        )
       endif()
 
       add_executable(test_plasticity tests/test_plasticity.cc)

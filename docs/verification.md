@@ -277,6 +277,18 @@ matrices, the fixed dofs are eliminated, and the free block is solved with
 SLEPc Krylov-Schur around a shift-invert transformation at zero (inner
 solves: PETSc's direct LU, MUMPS or SuperLU_DIST on several ranks).
 
+`solvers.mpi_acoustics` (label `mpi`, `mpiexec -n 2`) covers HPC-MPI-01/02 and
+HPC-IO-01 for the closed-cavity acoustic eigenproblem (`-Delta p = k^2 p`,
+pressure-release walls) on a generated unit cube hex mesh at degree 1.
+`ParallelAcoustics` is compared with the serial `Acoustics` backend (first
+three eigenvalues `k^2`, rel <= 1e-6) and with itself on `MPI_COMM_SELF`
+(1 vs N ranks, rel <= 1e-5); the PVTU records and their pieces are checked for
+the pressure and frequency fields and for the global normalization
+`max |p| = 1`. Stiffness and mass are assembled as PETSc MPI matrices, the
+wall dofs are eliminated, and the free block is solved with SLEPc Krylov-Schur
+around a shift-invert transformation at zero (inner solves: PETSc's direct
+LU, MUMPS or SuperLU_DIST on several ranks).
+
 No extra `mpiexec` flags are needed for 2 ranks in the deal.II container
 (OpenMPI, 4 slots): the CTest command is plain `mpiexec -n 2`. Pass
 `--oversubscribe` when asking for more ranks than slots (for example `-n 8` on
