@@ -330,6 +330,17 @@ if(FEM_WITH_DEALII)
         PROPERTIES LABELS "structural" TIMEOUT 600
       )
 
+      add_executable(test_finite_strain tests/test_finite_strain.cc)
+      target_link_libraries(test_finite_strain fem_solvers)
+      target_compile_definitions(test_finite_strain PRIVATE
+        FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+      )
+      deal_ii_setup_target(test_finite_strain)
+      add_test(NAME solvers.finite_strain COMMAND test_finite_strain)
+      set_tests_properties(solvers.finite_strain
+        PROPERTIES LABELS "structural" TIMEOUT 600
+      )
+
       add_executable(test_contact tests/test_contact.cc)
       target_link_libraries(test_contact fem_solvers)
       target_compile_definitions(test_contact PRIVATE
