@@ -55,8 +55,12 @@ add_library(fem_ui_service STATIC
   stub_fem_service.h
   remote_fem_service.cc
   remote_fem_service.h
+  result_summary.cc
+  result_summary.h
 )
 target_include_directories(fem_ui_service PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+# result_summary.cc parses with the header-only fem/io/json.h reader.
+target_link_libraries(fem_ui_service PRIVATE fem_contracts)
 
 # JobRunner posts completions through slint::invoke_from_event_loop, so it
 # depends on Slint while the service contract above stays Slint-free.
@@ -127,6 +131,14 @@ if(BUILD_TESTING)
   target_link_libraries(test_job_runner PRIVATE fem_ui_jobs)
   add_test(NAME ui.job_runner COMMAND test_job_runner)
   set_tests_properties(ui.job_runner PROPERTIES LABELS "ui")
+
+  add_executable(test_result_summary test_result_summary.cc)
+  target_link_libraries(test_result_summary PRIVATE fem_ui_service)
+  target_compile_definitions(test_result_summary PRIVATE
+    FIXTURE_DIR="${PROJECT_SOURCE_DIR}/tests/data"
+  )
+  add_test(NAME ui.result_summary COMMAND test_result_summary)
+  set_tests_properties(ui.result_summary PROPERTIES LABELS "ui")
 endif()
 
 if(WIN32)

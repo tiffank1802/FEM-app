@@ -1,0 +1,7 @@
+{
+  "study": "fixtures/cad/plate.study.json",
+  "backend": "dealii-elasticity",
+  "status": "done",
+  "iterations": 18,
+  "outputs": ["plate.vtu"]
+}

@@ -1,11 +1,13 @@
 #include "fem_service_factory.h"
 #include "fem_ui.h"
 #include "job_runner.h"
+#include "result_summary.h"
 
 #include <fem/modules/module_catalog.h>
 
 #include <slint.h>
 
+#include <exception>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -135,6 +137,37 @@ int main() {
     if (!accepted) {
       window->set_busy(false);
       window->set_status("The solver job could not be started");
+    }
+  });
+
+  // The result file is a small local document, so it is read on the UI thread
+  // instead of going through the JobRunner. A parse failure resets the display
+  // and reports the error in the Results step and the status bar.
+  window->on_load_results([window]() {
+    const std::string path(window->get_result_path());
+    try {
+      const ResultSummary summary = result_summary_from_file(path);
+      window->set_result_backend(slint::SharedString(summary.backend));
+      window->set_result_status(slint::SharedString(summary.status));
+      window->set_result_iterations(slint::SharedString(
+          summary.iterations ? std::to_string(*summary.iterations) : "n/a"));
+      std::vector<slint::SharedString> outputs;
+      outputs.reserve(summary.outputs.size());
+      for (const std::string &output : summary.outputs) {
+        outputs.emplace_back(output);
+      }
+      window->set_result_outputs(
+          std::make_shared<slint::VectorModel<slint::SharedString>>(outputs));
+      window->set_result_error(slint::SharedString(summary.error));
+      window->set_status(slint::SharedString("Results: " + path));
+    } catch (const std::exception &error) {
+      window->set_result_backend("-");
+      window->set_result_status("no results");
+      window->set_result_iterations("-");
+      window->set_result_outputs(
+          std::make_shared<slint::VectorModel<slint::SharedString>>());
+      window->set_result_error(slint::SharedString(error.what()));
+      window->set_status("Cannot load results");
     }
   });
 
