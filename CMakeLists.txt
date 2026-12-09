@@ -274,6 +274,17 @@ if(FEM_WITH_DEALII)
         PROPERTIES LABELS "electromagnetics" TIMEOUT 600
       )
 
+      # 3D magnetostatics with the Nedelec edge element and the tree-cotree
+      # gauge, verified against the exact radial solution of a coaxial
+      # conductor. See tests/test_em_3d.cc.
+      add_executable(test_em_3d tests/test_em_3d.cc)
+      target_link_libraries(test_em_3d fem_solvers)
+      deal_ii_setup_target(test_em_3d)
+      add_test(NAME solvers.em_3d COMMAND test_em_3d)
+      set_tests_properties(solvers.em_3d
+        PROPERTIES LABELS "electromagnetics" TIMEOUT 600
+      )
+
       add_executable(test_maxwell tests/test_maxwell.cc)
       target_link_libraries(test_maxwell fem_solvers)
       deal_ii_setup_target(test_maxwell)
