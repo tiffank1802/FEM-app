@@ -347,6 +347,17 @@ if(FEM_WITH_DEALII)
         PROPERTIES LABELS "thermal" TIMEOUT 600
       )
 
+      # Surface-to-surface radiation coupled with conduction: analytical
+      # two-plate exchange, cavity view-factor checks and an energy balance.
+      # See tests/test_radiation_heat_transfer.cc.
+      add_executable(test_radiation_heat_transfer tests/test_radiation_heat_transfer.cc)
+      target_link_libraries(test_radiation_heat_transfer fem_solvers)
+      deal_ii_setup_target(test_radiation_heat_transfer)
+      add_test(NAME solvers.radiation_heat_transfer COMMAND test_radiation_heat_transfer)
+      set_tests_properties(solvers.radiation_heat_transfer
+        PROPERTIES LABELS "thermal" TIMEOUT 600
+      )
+
       add_executable(test_acoustics tests/test_acoustics.cc)
       target_link_libraries(test_acoustics fem_solvers)
       deal_ii_setup_target(test_acoustics)

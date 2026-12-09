@@ -2,6 +2,7 @@
 
 #include <fem/io/mesh_reader.h>
 #include <fem/materials/material_card.h>
+#include <fem/solvers/radiation.h>
 
 #include <deal.II/base/function_lib.h>
 #include <deal.II/base/function_parser.h>
@@ -36,6 +37,8 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <optional>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -46,9 +49,11 @@ namespace fem {
 namespace {
 
 constexpr double default_thermal_conductivity = 1.0; // W/m/K
+constexpr double default_emissivity = 1.0;            // black body
 constexpr const char *domain_material = "domain";
 constexpr std::string_view temperature_prefix = "temperature=";
 constexpr std::string_view flux_prefix = "flux=";
+constexpr std::string_view radiation_prefix = "radiation=";
 
 std::string trim(std::string text) {
   const auto not_space = [](const unsigned char character) {
@@ -80,6 +85,15 @@ unsigned int parse_positive_integer(const std::string &text, const std::string &
   const double value = parse_double(text, what);
   if (value < 1.0 || value != std::floor(value) || value > 1.0e6) {
     throw std::runtime_error(what + " '" + text + "' must be a positive integer");
+  }
+  return static_cast<unsigned int>(value);
+}
+
+unsigned int parse_nonnegative_integer(const std::string &text,
+                                       const std::string &what) {
+  const double value = parse_double(text, what);
+  if (value < 0.0 || value != std::floor(value) || value > 1.0e6) {
+    throw std::runtime_error(what + " '" + text + "' must be a non-negative integer");
   }
   return static_cast<unsigned int>(value);
 }
@@ -137,14 +151,34 @@ double parse_conductivity(const std::string &text, const std::string &what) {
   }
 }
 
-double parse_material(const Study &study) {
+/// Emissivity, dimensionless in [0, 1].
+double parse_emissivity(const std::string &text, const std::string &what) {
+  try {
+    const double value =
+        to_si(parse_quantity(text), QuantityKind::dimensionless);
+    if (!(value >= 0.0 && value <= 1.0)) {
+      throw std::runtime_error("emissivity must be in [0, 1], got " + text);
+    }
+    return value;
+  } catch (const std::exception &error) {
+    throw std::runtime_error(what + ": " + error.what());
+  }
+}
+
+/// Material properties read from materials["domain"].
+struct MaterialProperties {
+  double conductivity = default_thermal_conductivity; // W/m/K
+  double emissivity = default_emissivity;              // -
+};
+
+MaterialProperties parse_material(const Study &study) {
+  MaterialProperties material;
   const auto entry = study.materials.find(domain_material);
   if (entry == study.materials.end()) {
     // Documented default: no domain material means unit conductivity.
-    return default_thermal_conductivity;
+    return material;
   }
 
-  double conductivity = default_thermal_conductivity;
   std::istringstream stream(entry->second);
   std::string item;
   while (std::getline(stream, item, ';')) {
@@ -160,19 +194,23 @@ double parse_material(const Study &study) {
     const std::string key = trim(item.substr(0, equals));
     const std::string value = trim(item.substr(equals + 1));
     if (key == "thermal_conductivity" || key == "k") {
-      conductivity = parse_conductivity(value, "material 'domain' " + key);
+      material.conductivity = parse_conductivity(value, "material 'domain' " + key);
+    } else if (key == "emissivity" || key == "epsilon") {
+      material.emissivity = parse_emissivity(value, "material 'domain' " + key);
     } else {
       throw std::runtime_error("material '" + std::string(domain_material) +
                                "' has unknown property '" + key +
-                               "' (supported: thermal_conductivity, k)");
+                               "' (supported: thermal_conductivity, k, "
+                               "emissivity, epsilon)");
     }
   }
 
-  if (!(conductivity > 0.0)) {
-    throw std::runtime_error("material 'domain' needs a positive thermal conductivity, got " +
-                             std::to_string(conductivity));
+  if (!(material.conductivity > 0.0)) {
+    throw std::runtime_error(
+        "material 'domain' needs a positive thermal conductivity, got " +
+        std::to_string(material.conductivity));
   }
-  return conductivity;
+  return material;
 }
 
 /// Boundary conditions resolved from names to mesh boundary ids.
@@ -181,6 +219,12 @@ struct BoundaryConditions {
   std::map<dealii::types::boundary_id, std::string> temperature;
   /// Uniform normal heat flux in W/m^2 added to the right-hand side.
   std::map<dealii::types::boundary_id, double> flux;
+  /// Radiating surfaces; the value is the explicit emissivity, or
+  /// std::nullopt to use the material emissivity.
+  std::map<dealii::types::boundary_id, std::optional<double>> radiation;
+  /// Openings to the environment: rays passing through them reach a black
+  /// environment at the environment temperature.
+  std::set<dealii::types::boundary_id> open;
 };
 
 template <int dim>
@@ -208,7 +252,8 @@ BoundaryConditions parse_boundary_conditions(const Study &study, const MeshMeta 
                                (known.empty() ? "none" : known) + ")");
     }
     const dealii::types::boundary_id id = found->second;
-    if (conditions.temperature.count(id) != 0 || conditions.flux.count(id) != 0) {
+    if (conditions.temperature.count(id) != 0 || conditions.flux.count(id) != 0 ||
+        conditions.radiation.count(id) != 0 || conditions.open.count(id) != 0) {
       throw std::runtime_error("boundary '" + name + "' has more than one condition");
     }
 
@@ -228,9 +273,19 @@ BoundaryConditions parse_boundary_conditions(const Study &study, const MeshMeta 
     } else if (spec.starts_with(flux_prefix)) {
       conditions.flux[id] = parse_double(trim(spec.substr(flux_prefix.size())),
                                         "boundary '" + name + "' flux");
+    } else if (spec == "radiation") {
+      conditions.radiation[id] = std::nullopt;
+    } else if (spec.starts_with(radiation_prefix)) {
+      conditions.radiation[id] =
+          parse_emissivity(trim(spec.substr(radiation_prefix.size())),
+                           "boundary '" + name + "' radiation emissivity");
+    } else if (spec == "open" || spec == "environment") {
+      conditions.open.insert(id);
     } else {
-      throw std::runtime_error("boundary '" + name + "' has unsupported condition '" + value +
-                               "' (expected 'fixed', 'temperature=<expression>' or 'flux=<value>')");
+      throw std::runtime_error(
+          "boundary '" + name + "' has unsupported condition '" + value +
+          "' (expected 'fixed', 'temperature=<expression>', 'flux=<value>', "
+          "'radiation[=<emissivity>]' or 'open')");
     }
   }
   return conditions;
@@ -278,6 +333,8 @@ template <int dim> void HeatTransfer<dim>::run() {
   initial_residual_ = 0.0;
   final_residual_ = 0.0;
   output_path_.clear();
+  radiation_ = SurfaceRadiation{};
+  boundary_heat_flows_.clear();
   try {
     solve();
     status_ = "solved";
@@ -321,7 +378,7 @@ template <int dim> void HeatTransfer<dim>::solve() {
   }
   const bool simplex = has_simplex;
 
-  const double conductivity = parse_material(study_);
+  const MaterialProperties material = parse_material(study_);
   const BoundaryConditions boundary = parse_boundary_conditions<dim>(study_, meta);
   if (boundary.temperature.empty()) {
     throw std::runtime_error(
@@ -347,6 +404,55 @@ template <int dim> void HeatTransfer<dim>::solve() {
     if (!(tolerance > 0.0 && tolerance < 1.0)) {
       throw std::runtime_error("solver parameter 'tolerance' must be in (0, 1), got " +
                                found->second);
+    }
+  }
+
+  // Radiation parameters.
+  unsigned int rays = 10000;
+  if (const auto found = study_.solver_parameters.find("rays");
+      found != study_.solver_parameters.end()) {
+    rays = parse_positive_integer(found->second, "solver parameter 'rays'");
+  }
+  unsigned int seed = 42;
+  if (const auto found = study_.solver_parameters.find("seed");
+      found != study_.solver_parameters.end()) {
+    seed = parse_nonnegative_integer(found->second, "solver parameter 'seed'");
+  }
+  double environment_temperature = 0.0;
+  if (const auto found = study_.solver_parameters.find("environment_temperature");
+      found != study_.solver_parameters.end()) {
+    environment_temperature =
+        parse_double(found->second, "solver parameter 'environment_temperature'");
+    if (environment_temperature < 0.0) {
+      throw std::runtime_error(
+          "solver parameter 'environment_temperature' must be non-negative, got " +
+          found->second);
+    }
+  }
+  double radiation_tolerance = 1e-8;
+  if (const auto found = study_.solver_parameters.find("radiation_tolerance");
+      found != study_.solver_parameters.end()) {
+    radiation_tolerance =
+        parse_double(found->second, "solver parameter 'radiation_tolerance'");
+    if (!(radiation_tolerance > 0.0 && radiation_tolerance < 1.0)) {
+      throw std::runtime_error(
+          "solver parameter 'radiation_tolerance' must be in (0, 1), got " +
+          found->second);
+    }
+  }
+  unsigned int radiation_max_iterations = 50;
+  if (const auto found = study_.solver_parameters.find("radiation_max_iterations");
+      found != study_.solver_parameters.end()) {
+    radiation_max_iterations = parse_positive_integer(
+        found->second, "solver parameter 'radiation_max_iterations'");
+  }
+  std::optional<double> fixed_relaxation;
+  if (const auto found = study_.solver_parameters.find("relaxation");
+      found != study_.solver_parameters.end()) {
+    fixed_relaxation = parse_double(found->second, "solver parameter 'relaxation'");
+    if (!(*fixed_relaxation > 0.0 && *fixed_relaxation <= 1.0)) {
+      throw std::runtime_error(
+          "solver parameter 'relaxation' must be in (0, 1], got " + found->second);
     }
   }
 
@@ -427,7 +533,7 @@ template <int dim> void HeatTransfer<dim>::solve() {
     for (unsigned int q = 0; q < n_q_points; ++q) {
       for (unsigned int i = 0; i < dofs_per_cell; ++i) {
         for (unsigned int j = 0; j < dofs_per_cell; ++j) {
-          cell_matrix(i, j) += conductivity *
+          cell_matrix(i, j) += material.conductivity *
                                (fe_values.shape_grad(i, q) * fe_values.shape_grad(j, q)) *
                                fe_values.JxW(q);
         }
@@ -473,23 +579,287 @@ template <int dim> void HeatTransfer<dim>::solve() {
     }
   }
 
-  const double rhs_norm = system_rhs.l2_norm();
-  initial_residual_ = rhs_norm;
-  dealii::SolverControl solver_control(
-      max_iterations, tolerance * (rhs_norm > 0.0 ? rhs_norm : 1.0));
-  dealii::SolverCG<dealii::Vector<double>> solver(solver_control);
   dealii::PreconditionSSOR<dealii::SparseMatrix<double>> preconditioner;
   preconditioner.initialize(system_matrix, 1.2);
-  solver.solve(system_matrix, solution, system_rhs, preconditioner);
-  constraints.distribute(solution);
-  iterations_ = solver_control.last_step();
-  final_residual_ = solver_control.last_value();
+  auto solve_linear = [&](const dealii::Vector<double> &rhs) {
+    initial_residual_ = rhs.l2_norm();
+    dealii::SolverControl solver_control(
+        max_iterations, tolerance * (initial_residual_ > 0.0 ? initial_residual_ : 1.0));
+    dealii::SolverCG<dealii::Vector<double>> solver(solver_control);
+    solution = 0.0;
+    solver.solve(system_matrix, solution, rhs, preconditioner);
+    constraints.distribute(solution);
+    iterations_ = solver_control.last_step();
+    final_residual_ = solver_control.last_value();
+  };
+
+  dealii::Vector<double> radiative_cell_flux;
+  if (boundary.radiation.empty()) {
+    solve_linear(system_rhs);
+  } else {
+    // ---- Surface radiation coupled with conduction --------------------
+    std::vector<dealii::types::boundary_id> absorbing_ids;
+    for (const auto &[id, expression] : boundary.temperature) {
+      absorbing_ids.push_back(id);
+    }
+    for (const auto &[id, emissivity] : boundary.radiation) {
+      absorbing_ids.push_back(id);
+    }
+    const std::vector<dealii::types::boundary_id> open_ids(boundary.open.begin(),
+                                                           boundary.open.end());
+
+    ViewFactorOptions view_options;
+    view_options.rays = rays;
+    view_options.seed = seed;
+    const ViewFactorResult view =
+        compute_view_factors(triangulation, absorbing_ids, open_ids, view_options);
+    const std::size_t n_surfaces = view.size();
+
+    // Emissivity and role of every absorbing face.
+    std::vector<double> emissivity(n_surfaces, 1.0);
+    std::vector<bool> radiating(n_surfaces, false);
+    for (std::size_t s = 0; s < n_surfaces; ++s) {
+      const auto id = view.boundary_ids[s];
+      if (const auto found = boundary.radiation.find(id);
+          found != boundary.radiation.end()) {
+        radiating[s] = true;
+        emissivity[s] = found->second.value_or(material.emissivity);
+      }
+    }
+
+    // Faces of the DoFHandler in the same order as the view-factor surfaces.
+    struct AbsorbingFace {
+      typename dealii::DoFHandler<dim>::active_cell_iterator cell;
+      unsigned int face;
+      unsigned int surface;
+    };
+    std::vector<AbsorbingFace> absorbing_faces;
+    {
+      std::size_t next = 0;
+      for (const auto &cell : dof_handler.active_cell_iterators()) {
+        for (const unsigned int face : cell->face_indices()) {
+          if (!cell->face(face)->at_boundary()) {
+            continue;
+          }
+          const auto id = cell->face(face)->boundary_id();
+          if (boundary.radiation.count(id) == 0 &&
+              boundary.temperature.count(id) == 0) {
+            continue;
+          }
+          if (next >= n_surfaces || view.boundary_ids[next] != id) {
+            throw std::runtime_error(
+                "internal: radiation surfaces changed between passes");
+          }
+          absorbing_faces.push_back({cell, face, static_cast<unsigned int>(next)});
+          ++next;
+        }
+      }
+      if (next != n_surfaces) {
+        throw std::runtime_error(
+            "internal: radiation surfaces changed between passes");
+      }
+    }
+
+    dealii::FEFaceValues<dim> fe_face_values(
+        *mapping, *fe, *face_quadrature,
+        dealii::update_values | dealii::update_gradients |
+            dealii::update_normal_vectors | dealii::update_JxW_values);
+
+    auto surface_temperatures = [&]() {
+      std::vector<double> temperatures(n_surfaces, 0.0);
+      for (const AbsorbingFace &entry : absorbing_faces) {
+        fe_face_values.reinit(entry.cell, entry.face);
+        entry.cell->get_dof_indices(local_dof_indices);
+        double integrated = 0.0;
+        double area = 0.0;
+        for (unsigned int q = 0; q < fe_face_values.n_quadrature_points; ++q) {
+          double value = 0.0;
+          for (unsigned int i = 0; i < dofs_per_cell; ++i) {
+            value += fe_face_values.shape_value(i, q) * solution[local_dof_indices[i]];
+          }
+          integrated += value * fe_face_values.JxW(q);
+          area += fe_face_values.JxW(q);
+        }
+        temperatures[entry.surface] = integrated / area;
+      }
+      return temperatures;
+    };
+
+    solve_linear(system_rhs);
+    std::vector<double> applied = surface_temperatures();
+
+    GrayEnclosure enclosure;
+    enclosure.emissivity = emissivity;
+    enclosure.view_factors = view.factors;
+    enclosure.environment_view_factors = view.environment;
+    enclosure.environment_temperature = environment_temperature;
+
+    RadiositySolution radiosity;
+    const auto update_radiosity = [&]() {
+      enclosure.temperature = applied;
+      radiosity = solve_gray_enclosure(enclosure);
+    };
+
+    std::vector<double> previous_difference;
+    double relaxation_factor = 1.0;
+    double radiation_residual = 1.0;
+    unsigned int radiation_iterations = 0;
+    bool converged = false;
+    for (unsigned int iteration = 0; iteration < radiation_max_iterations;
+         ++iteration) {
+      if (cancelled_.load()) {
+        throw std::runtime_error("heat transfer solve cancelled");
+      }
+      update_radiosity();
+
+      dealii::Vector<double> rhs(system_rhs);
+      for (const AbsorbingFace &entry : absorbing_faces) {
+        if (!radiating[entry.surface]) {
+          continue;
+        }
+        fe_face_values.reinit(entry.cell, entry.face);
+        cell_rhs = 0.0;
+        const double flux = radiosity.net_flux[entry.surface];
+        for (unsigned int q = 0; q < fe_face_values.n_quadrature_points; ++q) {
+          for (unsigned int i = 0; i < dofs_per_cell; ++i) {
+            // -q_rad: a positive net flux leaves the surface and cools the
+            // domain.
+            cell_rhs(i) -= flux * fe_face_values.shape_value(i, q) *
+                           fe_face_values.JxW(q);
+          }
+        }
+        entry.cell->get_dof_indices(local_dof_indices);
+        constraints.distribute_local_to_global(cell_rhs, local_dof_indices, rhs);
+      }
+      // The vector-only distribute adds into constrained (Dirichlet) rows:
+      // restore their inhomogeneous values before the solve.
+      constraints.distribute(rhs);
+
+      solve_linear(rhs);
+      const std::vector<double> solved = surface_temperatures();
+
+      std::vector<double> difference(n_surfaces, 0.0);
+      double difference_norm = 0.0;
+      double solution_norm = 0.0;
+      for (std::size_t s = 0; s < n_surfaces; ++s) {
+        difference[s] = solved[s] - applied[s];
+        difference_norm += difference[s] * difference[s];
+        solution_norm += solved[s] * solved[s];
+      }
+      radiation_residual = std::sqrt(difference_norm) /
+                           std::max(std::sqrt(solution_norm), 1e-30);
+      radiation_iterations = iteration + 1;
+
+      if (radiation_residual < radiation_tolerance) {
+        applied = solved;
+        converged = true;
+        break;
+      }
+
+      if (fixed_relaxation) {
+        relaxation_factor = *fixed_relaxation;
+      } else if (!previous_difference.empty()) {
+        // Aitken delta-squared: the optimal relaxation of a scalar secant.
+        double dot = 0.0;
+        double norm = 0.0;
+        for (std::size_t s = 0; s < n_surfaces; ++s) {
+          const double delta = difference[s] - previous_difference[s];
+          dot += previous_difference[s] * delta;
+          norm += delta * delta;
+        }
+        relaxation_factor =
+            norm > 0.0 ? std::clamp(-relaxation_factor * dot / norm, 0.01, 2.0)
+                       : 1.0;
+      }
+      for (std::size_t s = 0; s < n_surfaces; ++s) {
+        applied[s] += relaxation_factor * difference[s];
+      }
+      previous_difference = difference;
+    }
+    if (!converged) {
+      throw std::runtime_error(
+          "radiation coupling did not converge in " +
+          std::to_string(radiation_max_iterations) + " iterations (residual " +
+          std::to_string(radiation_residual) + ", tolerance " +
+          std::to_string(radiation_tolerance) + ")");
+    }
+
+    // Final fluxes consistent with the converged surface temperatures.
+    update_radiosity();
+
+    radiation_.boundary_ids.assign(view.boundary_ids.begin(),
+                                   view.boundary_ids.end());
+    radiation_.areas = view.areas;
+    radiation_.emissivity = emissivity;
+    radiation_.temperatures = applied;
+    radiation_.net_fluxes = radiosity.net_flux;
+    radiation_.view_factors = view.factors;
+    radiation_.environment_view_factors = view.environment;
+    radiation_.iterations = radiation_iterations;
+    radiation_.residual = radiation_residual;
+
+    // Cell field for the VTU: area-weighted radiative flux of the radiating
+    // faces of every cell.
+    radiative_cell_flux.reinit(triangulation.n_active_cells());
+    dealii::Vector<double> cell_area(triangulation.n_active_cells());
+    for (const AbsorbingFace &entry : absorbing_faces) {
+      if (!radiating[entry.surface]) {
+        continue;
+      }
+      fe_face_values.reinit(entry.cell, entry.face);
+      double area = 0.0;
+      for (unsigned int q = 0; q < fe_face_values.n_quadrature_points; ++q) {
+        area += fe_face_values.JxW(q);
+      }
+      const unsigned int index = entry.cell->active_cell_index();
+      radiative_cell_flux[index] += radiosity.net_flux[entry.surface] * area;
+      cell_area[index] += area;
+    }
+    for (unsigned int i = 0; i < radiative_cell_flux.size(); ++i) {
+      if (cell_area[i] > 0.0) {
+        radiative_cell_flux[i] /= cell_area[i];
+      }
+    }
+  }
+
+  // Conductive reaction on every boundary, for energy balances.
+  {
+    dealii::FEFaceValues<dim> reaction_values(
+        *mapping, *fe, *face_quadrature,
+        dealii::update_gradients | dealii::update_normal_vectors |
+            dealii::update_JxW_values);
+    for (const auto &cell : dof_handler.active_cell_iterators()) {
+      for (const unsigned int face : cell->face_indices()) {
+        if (!cell->face(face)->at_boundary()) {
+          continue;
+        }
+        const auto id = cell->face(face)->boundary_id();
+        if (!boundary_heat_flows_.contains(id)) {
+          boundary_heat_flows_[id] = 0.0;
+        }
+        reaction_values.reinit(cell, face);
+        cell->get_dof_indices(local_dof_indices);
+        for (unsigned int q = 0; q < reaction_values.n_quadrature_points; ++q) {
+          dealii::Tensor<1, dim> gradient;
+          for (unsigned int i = 0; i < dofs_per_cell; ++i) {
+            gradient += reaction_values.shape_grad(i, q) * solution[local_dof_indices[i]];
+          }
+          boundary_heat_flows_[id] +=
+              material.conductivity *
+              (gradient * reaction_values.normal_vector(q)) * reaction_values.JxW(q);
+        }
+      }
+    }
+  }
 
   // Output: the scalar temperature field. Plain text keeps the VTU readable
   // and diffable by the verification harness.
   dealii::DataOut<dim> data_out;
   data_out.attach_dof_handler(dof_handler);
   data_out.add_data_vector(dof_handler, solution, std::vector<std::string>{"temperature"});
+  if (!radiative_cell_flux.empty()) {
+    data_out.add_data_vector(radiative_cell_flux, "radiative_heat_flux");
+  }
   data_out.build_patches(*mapping, degree);
 
   dealii::DataOutBase::VtkFlags vtk_flags;
