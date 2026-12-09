@@ -86,6 +86,7 @@ target_link_libraries(fem_ui PRIVATE
   fem_ui_service
   fem_ui_jobs
   fem_modules
+  fem_project
 )
 
 if(EMSCRIPTEN)
@@ -113,6 +114,7 @@ if(NOT EMSCRIPTEN AND TARGET fem_ui_local_service)
     fem_ui_local_service
     fem_ui_jobs
     fem_modules
+    fem_project
   )
   deal_ii_setup_target(fem_ui_local)
 endif()

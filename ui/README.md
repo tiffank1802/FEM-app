@@ -7,15 +7,16 @@ The same `.slint` code targets macOS, Windows and the web.
 
 ```
 ui/
-  fem_ui.slint              main window
+  fem_ui.slint              main window: toolbar, tree, schematic, details, log
   theme.slint               colours and spacing
   components/
     module_toolbox.slint    module list grouped by category, with status badges
-    cad_panel.slint         Geometry-step CAD source and actions
-    sidebar.slint           workflow navigation
-    viewport.slint          stylised 3D viewport placeholder
-    properties_panel.slint  per-step settings
-    status_bar.slint        status and backend
+    project_tree.slint      flattened Project -> studies -> workflow steps tree
+    schematic.slint         step cards of the active study
+    viewport.slint          generic viewport placeholder (grid + axis triad)
+    details_panel.slint     details of the selected node, plus result widgets
+    log_panel.slint         message log
+    status_bar.slint        status and active module
     tool_button.slint       flat toolbar button
   fem_service.h             backend interface, no deal.II dependency
   fem_service_factory.h     make_fem_service() seam between main.cc and a backend
@@ -27,12 +28,14 @@ ui/
   local_fem_service.h/.cc   deal.II-backed backend (mesh metadata + linear elasticity)
   result_summary.h/.cc      reader for the sidecar <study>.result.json
   job_runner.h/.cc          worker thread + UI-thread completion posting
-  main.cc                   C++ entry point, wires callbacks to a FemService
+  main.cc                   C++ entry point: project model -> window, callbacks -> FemService
   test_stub_fem_service.cc  contract test for the stub
   test_remote_fem_service.cc  contract test for the web stub
   test_result_summary.cc    tests for the result summary reader
   web/                      Emscripten page and build notes
 ```
+
+The layout and the project model are described in `docs/ansys-ui.md`.
 
 ## Build
 
@@ -81,7 +84,7 @@ compiles exactly one factory source next to `main.cc`, so the same UI code runs
 on every backend:
 
 - `fem_ui` compiles `fem_service_factory_stub.cc` and gets `StubFemService`,
-  which only updates the status bar; the Open STEP, Mesh and Run buttons
+  which only updates the status bar; the Open STEP, Mesh and Solve buttons
   therefore report what they would do.
 - `fem_ui_local` compiles `fem_service_factory_local.cc` and gets
   `LocalFemService` (`ui/local_fem_service.h`), the deal.II-backed
@@ -162,37 +165,48 @@ rest are planned. The active module is highlighted.
 
 The toolbox receives a `[ModuleEntry]` model built in `main.cc` from the
 catalogue (`name`, `category`, `status`) and emits `module-selected(name)`.
-Selecting a module replaces the workflow steps in the sidebar, resets the step
-to Geometry, updates the module name and status in the toolbar and properties
-panel, and tells the `FemService` which module is active. Grouping relies on
-catalogue order: a category must stay in one contiguous run, which
+Selecting a module updates the toolbar label, tells the `FemService` which
+module is active and picks the module used by the next **New study**. Grouping
+relies on catalogue order: a category must stay in one contiguous run, which
 `tests/test_module_catalog.cc` enforces.
 
-The left column of the window is the navigator: modules on top (the list
-scrolls when the catalogue grows past the fixed column height), workflow steps
-below. The window has no module ComboBox any more, so the toolbox is the single
-source of module selection.
+## Project model
 
-## CAD panel
+`fem::Project` (`include/fem/project/project.h`, `src/project/project.cc`) is the
+pure C++ document behind the window; it does not depend on Slint.
 
-`CadPanel` (`ui/components/cad_panel.slint`) is shown above the viewport while
-the Geometry step is active. It names the CAD source
-(`fixtures/cad/plate.step`, 100 × 60 × 10 mm, one body), the exchange format
-(SolidCraft → STEP AP242) and offers two actions:
+- `StudyEntry` holds a generated id (`study-1`, ...), a unique user-facing name,
+  the `ModuleId` and the serialisable `fem::Study` payload.
+- `Project` owns the study list and the active study id. `add_study()` rejects
+  empty or duplicate names, `remove_study()` moves the active id to the first
+  remaining study, `find_study()` looks up by id and `set_active_study()`
+  validates the id.
+- `to_json()` / `from_json()` use the workbench JSON reader (`fem/io/json.h`).
+  Reading validates unique ids and names, non-empty names, known module ids and
+  an active id that matches a study.
 
-- **Open STEP** calls the existing `open-step` callback, which asks the
-  `FemService` to load the file and reports the outcome in the status bar.
-- **Edit in SolidCraft** is a stub: it sets a note in the panel and reports in
-  the status bar that the CAD integration is not wired yet. Launching a CAD
-  editor is a desktop integration rather than a solver call, so it is not part
-  of `FemService`.
+`main.cc` rebuilds the Slint models from the project after every mutation, so
+the project is the single source of truth for the window: toolbar name, project
+tree, schematic cards, details fields and log lines all come from it.
+`tests/test_project.cc` covers the API, validation and JSON round-trips (label
+`contracts`). The document format and the UI mapping are in `docs/ansys-ui.md`.
 
-The coverage study is `docs/ansys-coverage.md`; the scope decision is
-`docs/adr/0006-modular-workbench.md`.
+## Toolbar actions
+
+- **New study** adds a study for the module selected in the toolbox and selects
+  it.
+- **Open STEP** asks the `FemService` to load a STEP file. There is no file
+  picker yet: the file is the optional first command-line argument
+  (`./build/ui/fem_ui model.step`), and the action reports when none was given.
+- **Mesh** and **Solve** run `generate_mesh()` / `run_solver()` on the
+  `JobRunner` worker thread.
+
+The tree and the schematic are navigable: selecting a study makes it active,
+and selecting a workflow step opens the matching details section.
 
 ## Results panel
 
-Step 5 of the properties panel shows the outcome of a solved study. The
+The Results step of the details panel shows the outcome of a solved study. The
 `fem_sidecar` writes `<study>.result.json` (`apps/fem_sidecar/main.cc`) with the
 study path, backend id, status (`done`/`failed`), an optional iteration count,
 the output files and, on failure, an error message.
@@ -203,14 +217,14 @@ the output files and, on failure, an error message.
 (`study`, `backend`, `status`, `outputs`) and wrong field types are rejected
 with a `std::runtime_error`; `iterations` and `error` are optional.
 
-The panel has a path `LineEdit` (default `tests/data/result.json`), a
-**Load results** button and read-only fields for backend, status, iterations,
-the output file list and the error. The `load-results` callback in `main.cc`
-reads the file on the UI thread (it is small) and pushes the values into the
-window's `result-*` properties; a parse error is shown in the panel and in the
-status bar. `tests/data/result.json` (done) and `tests/data/result_failed.json`
-(failed) are the fixtures; `ui/test_result_summary.cc` covers both plus
-malformed JSON, missing fields and wrong types (label `ui`).
+The panel has a path `LineEdit`, a **Load results** button and read-only fields
+for backend, status, iterations, the output file list and the error. The
+`load-results` callback in `main.cc` reads the file on the UI thread (it is
+small) and pushes the values into the window's `result-*` properties; a parse
+error is shown in the panel, the log and the status bar.
+`tests/data/result.json` (done) and `tests/data/result_failed.json` (failed) are
+the fixtures; `ui/test_result_summary.cc` covers both plus malformed JSON,
+missing fields and wrong types (label `ui`).
 
 ## Platform strategy
 

@@ -36,6 +36,11 @@ target_link_libraries(fem_runtime PUBLIC fem_backends fem_contracts fem_modules)
 add_library(fem_study src/study/study_json.cc)
 target_link_libraries(fem_study PUBLIC fem_contracts fem_modules)
 
+# The project document behind the workbench UI: studies, active study and the
+# JSON form. It has no Slint dependency, so it is tested without a UI toolkit.
+add_library(fem_project src/project/project.cc)
+target_link_libraries(fem_project PUBLIC fem_contracts fem_modules)
+
 add_library(fem_materials src/materials/material_card.cc)
 target_link_libraries(fem_materials PUBLIC fem_contracts)
 
@@ -124,6 +129,11 @@ if(BUILD_TESTING)
   target_link_libraries(test_study_json PRIVATE fem_study)
   add_test(NAME study.json COMMAND test_study_json)
   set_tests_properties(study.json PROPERTIES LABELS "contracts")
+
+  add_executable(test_project tests/test_project.cc)
+  target_link_libraries(test_project PRIVATE fem_project)
+  add_test(NAME project.model COMMAND test_project)
+  set_tests_properties(project.model PROPERTIES LABELS "contracts")
 
   add_executable(test_study_runner tests/test_study_runner.cc)
   target_link_libraries(test_study_runner PRIVATE fem_runtime)

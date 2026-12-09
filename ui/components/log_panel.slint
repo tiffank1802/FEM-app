@@ -1,0 +1,62 @@
+import { Theme } from "../theme.slint";
+import { ScrollView } from "std-widgets.slint";
+
+/// One line of the message log.
+///
+/// `level` is one of "info", "action", "warn" or "error" and only drives the
+/// colour; the message itself comes from the C++ side.
+export struct LogLine {
+    level: string,
+    message: string,
+}
+
+/// Bottom message log, newest line first.
+export component LogPanel inherits Rectangle {
+    in property <[LogLine]> lines;
+
+    height: 132px;
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 4px;
+
+        Text {
+            text: "MESSAGE LOG";
+            color: Theme.text-muted;
+            font-size: 11px;
+            font-weight: 700;
+        }
+
+        ScrollView {
+            vertical-stretch: 1;
+
+            VerticalLayout {
+                spacing: 2px;
+
+                for line in lines: HorizontalLayout {
+                    spacing: 8px;
+
+                    Text {
+                        width: 44px;
+                        text: line.level;
+                        color: line.level == "error" ? Theme.danger
+                            : line.level == "warn" ? Theme.warning
+                            : line.level == "action" ? Theme.accent
+                            : Theme.text-muted;
+                        font-size: 10px;
+                        font-weight: 600;
+                    }
+                    Text {
+                        text: line.message;
+                        color: Theme.text;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+}

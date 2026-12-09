@@ -1,0 +1,145 @@
+import { Theme } from "../theme.slint";
+import { Button, LineEdit, ScrollView } from "std-widgets.slint";
+
+/// One labelled value in the details panel.
+export struct DetailField {
+    label: string,
+    value: string,
+}
+
+/// Context panel: shows the fields of the selected project, study or step.
+///
+/// The C++ side builds `fields` from the project model for every selection.
+/// The Results step additionally exposes the result summary widgets, fed by
+/// the existing result_summary reader.
+export component DetailsPanel inherits Rectangle {
+    in property <string> title: "";
+    in property <string> subtitle: "";
+    in property <string> kind: "project";
+    in property <[DetailField]> fields;
+    in property <string> study-id: "";
+
+    in-out property <string> result-path: "";
+    in property <string> result-backend: "-";
+    in property <string> result-status: "no results";
+    in property <string> result-iterations: "-";
+    in property <[string]> result-outputs;
+    in property <string> result-error: "";
+
+    callback load-results();
+    callback remove-study(string);
+
+    width: 320px;
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+
+        Text {
+            text: title;
+            color: Theme.text;
+            font-size: 15px;
+            font-weight: 700;
+            wrap: word-wrap;
+        }
+        Text {
+            text: subtitle;
+            color: Theme.text-muted;
+            font-size: 10px;
+            wrap: word-wrap;
+        }
+
+        ScrollView {
+            vertical-stretch: 1;
+
+            VerticalLayout {
+                spacing: 8px;
+
+                for field in fields: VerticalLayout {
+                    spacing: 1px;
+                    Text {
+                        text: field.label;
+                        color: Theme.text-muted;
+                        font-size: 10px;
+                    }
+                    Text {
+                        text: field.value;
+                        color: Theme.text;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                }
+
+                if kind == "results": VerticalLayout {
+                    spacing: 6px;
+
+                    Text {
+                        text: "Result file";
+                        color: Theme.text-muted;
+                        font-size: 10px;
+                    }
+                    LineEdit {
+                        text <=> result-path;
+                    }
+                    Button {
+                        text: "Load results";
+                        clicked => {
+                            load-results();
+                        }
+                    }
+
+                    Text {
+                        text: "Backend: " + result-backend;
+                        color: Theme.text;
+                        font-size: 12px;
+                    }
+                    Text {
+                        text: "Status: " + result-status;
+                        color: result-status == "failed" ? Theme.danger : Theme.text;
+                        font-size: 12px;
+                        font-weight: 600;
+                    }
+                    Text {
+                        text: "Iterations: " + result-iterations;
+                        color: Theme.text-muted;
+                        font-size: 11px;
+                    }
+
+                    Text {
+                        text: "Output files";
+                        color: Theme.text-muted;
+                        font-size: 10px;
+                    }
+                    if result-outputs.length == 0: Text {
+                        text: "none";
+                        color: Theme.text-muted;
+                        font-size: 11px;
+                    }
+                    for output in result-outputs: Text {
+                        text: output;
+                        color: Theme.text;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+
+                    if result-error != "": Text {
+                        text: "Error: " + result-error;
+                        color: Theme.danger;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+
+        if kind == "study": Button {
+            text: "Remove study";
+            clicked => {
+                remove-study(study-id);
+            }
+        }
+    }
+}

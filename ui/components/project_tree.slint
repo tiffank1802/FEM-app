@@ -1,0 +1,81 @@
+import { Theme } from "../theme.slint";
+import { ScrollView } from "std-widgets.slint";
+
+/// One row of the flattened project tree.
+///
+/// `kind` is "project", "study" or "step"; `depth` drives the indentation and
+/// `id` is the stable node id forwarded by node-selected (see ui/main.cc).
+export struct TreeNode {
+    id: string,
+    label: string,
+    kind: string,
+    depth: int,
+}
+
+/// Project -> studies -> workflow steps, rendered as an indented list.
+export component ProjectTree inherits Rectangle {
+    in property <[TreeNode]> nodes;
+    in property <string> selected-id: "";
+    callback node-selected(string);
+
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 6px;
+
+        Text {
+            text: "PROJECT";
+            color: Theme.text-muted;
+            font-size: 11px;
+            font-weight: 700;
+        }
+
+        ScrollView {
+            vertical-stretch: 1;
+
+            VerticalLayout {
+                spacing: 1px;
+
+                for node in nodes: Rectangle {
+                    height: 24px;
+                    border-radius: Theme.radius;
+                    background: node.id == selected-id ? Theme.accent-soft
+                        : row-touch.has-hover ? Theme.panel-alt
+                        : transparent;
+                    border-width: 1px;
+                    border-color: node.id == selected-id ? Theme.accent : transparent;
+
+                    HorizontalLayout {
+                        padding-left: 6px + node.depth * 14px;
+                        padding-right: 6px;
+                        spacing: 6px;
+
+                        Text {
+                            text: node.kind == "project" ? "▣"
+                                : node.kind == "study" ? "◆"
+                                : "•";
+                            color: node.kind == "study" ? Theme.accent : Theme.text-muted;
+                            font-size: 10px;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: node.label;
+                            color: Theme.text;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    row-touch := TouchArea {
+                        clicked => {
+                            node-selected(node.id);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

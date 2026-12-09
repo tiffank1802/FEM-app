@@ -2,7 +2,7 @@ import { Theme } from "../theme.slint";
 
 export component StatusBar inherits Rectangle {
     in property <string> message: "Ready";
-    in property <string> backend: "deal.II · local";
+    in property <string> detail: "";
     in property <bool> busy: false;
 
     height: 30px;
@@ -31,7 +31,7 @@ export component StatusBar inherits Rectangle {
             horizontal-stretch: 1;
         }
         Text {
-            text: backend;
+            text: detail;
             color: Theme.text-muted;
             font-size: 11px;
             vertical-alignment: center;

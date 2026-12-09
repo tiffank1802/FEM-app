@@ -1,42 +1,61 @@
 import { Theme } from "theme.slint";
 import { ToolButton } from "components/tool_button.slint";
-import { Sidebar, WorkflowStep } from "components/sidebar.slint";
 import { ModuleToolbox, ModuleEntry } from "components/module_toolbox.slint";
-import { CadPanel } from "components/cad_panel.slint";
+import { ProjectTree, TreeNode } from "components/project_tree.slint";
+import { Schematic, StepCard } from "components/schematic.slint";
 import { Viewport } from "components/viewport.slint";
-import { PropertiesPanel } from "components/properties_panel.slint";
+import { DetailsPanel, DetailField } from "components/details_panel.slint";
+import { LogPanel, LogLine } from "components/log_panel.slint";
 import { StatusBar } from "components/status_bar.slint";
 
 export component MainWindow inherits Window {
     title: "FEM Studio";
-    width: 1280px;
-    height: 800px;
+    width: 1360px;
+    height: 860px;
     background: Theme.bg;
 
-    in-out property <int> current-step: 0;
+    // Everything shown is pushed from the C++ project model (ui/main.cc);
+    // the components only render what they receive.
+    in-out property <string> project-name: "Untitled project";
+    in-out property <string> active-module: "";
+    in-out property <string> active-study: "";
+    in-out property <string> active-study-module: "";
+    in-out property <string> selected-node: "project";
+
+    in-out property <[ModuleEntry]> module-entries;
+    in-out property <[TreeNode]> tree-nodes;
+    in-out property <[StepCard]> step-cards;
+    in-out property <[LogLine]> log-entries;
+
+    in-out property <string> details-title: "";
+    in-out property <string> details-subtitle: "";
+    in-out property <string> details-kind: "project";
+    in-out property <[DetailField]> details-fields;
+    in-out property <string> details-study-id: "";
+
     in-out property <string> status: "Ready";
     in-out property <bool> busy: false;
-    in-out property <[ModuleEntry]> module-entries;
-    in-out property <string> active-module: "";
-    in-out property <string> module-status: "prototype";
-    in-out property <[WorkflowStep]> steps;
 
     // Results step: the C++ side loads the result file and fills these.
-    in-out property <string> result-path: "tests/data/result.json";
+    in-out property <string> result-path: "";
     in-out property <string> result-backend: "-";
     in-out property <string> result-status: "no results";
     in-out property <string> result-iterations: "-";
     in-out property <[string]> result-outputs;
     in-out property <string> result-error: "";
 
+    callback new-study();
     callback open-step();
-    callback run-solver();
     callback export-mesh();
+    callback run-solver();
     callback module-selected(string);
-    callback edit-in-solidcraft();
+    callback node-selected(string);
+    callback step-selected(string);
     callback load-results();
+    callback remove-study(string);
 
     VerticalLayout {
+        // Toolbar: project identity and the main actions.
         Rectangle {
             height: 52px;
             background: Theme.panel;
@@ -55,26 +74,26 @@ export component MainWindow inherits Window {
                     vertical-alignment: center;
                 }
                 Text {
-                    text: "plate";
-                    color: Theme.text-muted;
-                    font-size: 12px;
-                    vertical-alignment: center;
-                }
-                Text {
-                    text: active-module;
+                    text: project-name;
                     color: Theme.text;
                     font-size: 13px;
                     font-weight: 600;
                     vertical-alignment: center;
                 }
                 Text {
-                    text: module-status;
+                    text: active-module;
                     color: Theme.text-muted;
                     font-size: 11px;
                     vertical-alignment: center;
                 }
                 Rectangle {
                     horizontal-stretch: 1;
+                }
+                ToolButton {
+                    label: "New study";
+                    activated => {
+                        new-study();
+                    }
                 }
                 ToolButton {
                     label: "Open STEP";
@@ -89,7 +108,7 @@ export component MainWindow inherits Window {
                     }
                 }
                 ToolButton {
-                    label: "Run";
+                    label: "Solve";
                     primary: true;
                     activated => {
                         run-solver();
@@ -99,13 +118,15 @@ export component MainWindow inherits Window {
         }
 
         HorizontalLayout {
-            // Left rail: pick a module, then walk its workflow.
+            vertical-stretch: 1;
+
+            // Left: module toolbox above the project tree.
             Rectangle {
-                width: 260px;
+                width: 280px;
 
                 VerticalLayout {
                     ModuleToolbox {
-                        height: 280px;
+                        height: 240px;
                         modules: module-entries;
                         current-module: active-module;
                         module-selected(name) => {
@@ -113,40 +134,47 @@ export component MainWindow inherits Window {
                         }
                     }
 
-                    Sidebar {
+                    ProjectTree {
                         vertical-stretch: 1;
-                        steps: steps;
-                        current-index: current-step;
-                        selected(index) => {
-                            current-step = index;
+                        nodes: tree-nodes;
+                        selected-id: selected-node;
+                        node-selected(id) => {
+                            root.node-selected(id);
                         }
                     }
                 }
             }
 
-            VerticalLayout {
+            // Centre: schematic of the active study next to the viewport.
+            HorizontalLayout {
                 horizontal-stretch: 1;
-                vertical-stretch: 1;
 
-                if current-step == 0: CadPanel {
-                    open-step => {
-                        root.open-step();
-                    }
-                    edit-in-solidcraft => {
-                        root.edit-in-solidcraft();
+                Schematic {
+                    cards: step-cards;
+                    study-name: active-study;
+                    module-name: active-study-module;
+                    selected-id: selected-node;
+                    step-selected(id) => {
+                        root.step-selected(id);
                     }
                 }
 
                 Viewport {
+                    horizontal-stretch: 1;
                     vertical-stretch: 1;
-                    mesh-info: busy ? "solver running" : "no mesh loaded";
+                    study-name: active-study;
+                    mesh-info: busy ? "solver running" : "no geometry loaded";
                 }
             }
 
-            PropertiesPanel {
+            // Right: details of the selected tree node.
+            DetailsPanel {
                 vertical-stretch: 1;
-                step: current-step;
-                module-status: module-status;
+                title: details-title;
+                subtitle: details-subtitle;
+                kind: details-kind;
+                fields: details-fields;
+                study-id: details-study-id;
                 result-path <=> root.result-path;
                 result-backend: root.result-backend;
                 result-status: root.result-status;
@@ -156,11 +184,19 @@ export component MainWindow inherits Window {
                 load-results => {
                     root.load-results();
                 }
+                remove-study(id) => {
+                    root.remove-study(id);
+                }
             }
+        }
+
+        LogPanel {
+            lines: log-entries;
         }
 
         StatusBar {
             message: status;
+            detail: active-module;
             busy: busy;
         }
     }

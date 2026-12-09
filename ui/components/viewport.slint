@@ -1,8 +1,16 @@
 import { Theme } from "../theme.slint";
 
+/// Grid divisions shared by the horizontal and vertical viewport lines.
+export global ViewportGrid {
+    out property <[int]> divisions: [1, 2, 3, 4, 5, 6, 7, 8];
+}
+
+/// Viewport placeholder: a generic grid with an axis triad and the active
+/// study name. It draws no model geometry yet, so it stays independent of the
+/// study's physics.
 export component Viewport inherits Rectangle {
-    in property <string> model-name: "plate.step";
-    in property <string> mesh-info: "no mesh loaded";
+    in property <string> study-name: "";
+    in property <string> mesh-info: "no geometry loaded";
 
     background: #0f1116;
 
@@ -14,30 +22,32 @@ export component Viewport inherits Rectangle {
         border-radius: Theme.radius;
         border-width: 1px;
         border-color: Theme.border;
+        background: #0f1116;
+        clip: true;
 
-        // Stylised plate.
-        Rectangle {
-            x: parent.width * 0.2;
-            y: parent.height * 0.3;
-            width: parent.width * 0.6;
-            height: parent.height * 0.4;
-            border-radius: 4px;
-            background: #1d2635;
-            border-width: 2px;
-            border-color: Theme.accent;
-            opacity: 0.9;
+        for i in ViewportGrid.divisions: Rectangle {
+            x: (parent.width - 2px) * i / 9;
+            y: 0;
+            width: 1px;
+            height: parent.height;
+            background: Theme.border.with-alpha(0.35);
+        }
+        for i in ViewportGrid.divisions: Rectangle {
+            x: 0;
+            y: (parent.height - 2px) * i / 9;
+            width: parent.width;
+            height: 1px;
+            background: Theme.border.with-alpha(0.35);
         }
 
-        // Hole.
-        Rectangle {
-            x: parent.width * 0.45;
-            y: parent.height * 0.43;
-            width: parent.width * 0.1;
-            height: parent.height * 0.14;
-            border-radius: 999px;
-            background: #0f1116;
-            border-width: 2px;
-            border-color: Theme.accent;
+        Text {
+            width: 100%;
+            height: 100%;
+            text: study-name == "" ? "No study selected" : "Viewport · " + study-name;
+            color: Theme.text-muted;
+            font-size: 13px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
         }
 
         // Axis triad.
@@ -54,7 +64,7 @@ export component Viewport inherits Rectangle {
     Text {
         x: 24px;
         y: 8px;
-        text: model-name;
+        text: study-name;
         color: Theme.text-muted;
         font-size: 11px;
     }

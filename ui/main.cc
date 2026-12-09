@@ -4,16 +4,53 @@
 #include "result_summary.h"
 
 #include <fem/modules/module_catalog.h>
+#include <fem/project/project.h>
 
 #include <slint.h>
 
+#include <algorithm>
 #include <exception>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
+
+constexpr std::string_view kProjectNode = "project";
+
+std::string study_node_id(const std::string &study_id) { return "study:" + study_id; }
+
+std::string step_node_id(const std::string &study_id, std::size_t index) {
+  return "step:" + study_id + ":" + std::to_string(index);
+}
+
+/// Parsed form of a tree node id ("project", "study:<id>", "step:<id>:<index>").
+struct NodeRef {
+  enum class Kind { project, study, step };
+  Kind kind = Kind::project;
+  std::string study_id;
+  std::size_t step = 0;
+};
+
+NodeRef parse_node(const std::string &node) {
+  NodeRef reference;
+  if (node.rfind("study:", 0) == 0) {
+    reference.kind = NodeRef::Kind::study;
+    reference.study_id = node.substr(std::string("study:").size());
+  } else if (node.rfind("step:", 0) == 0) {
+    const std::string rest = node.substr(std::string("step:").size());
+    const std::size_t separator = rest.rfind(':');
+    if (separator != std::string::npos) {
+      reference.kind = NodeRef::Kind::step;
+      reference.study_id = rest.substr(0, separator);
+      reference.step = static_cast<std::size_t>(std::stoul(rest.substr(separator + 1)));
+    }
+  }
+  return reference;
+}
 
 std::shared_ptr<slint::VectorModel<ModuleEntry>>
 module_entries_model(const std::vector<fem::ModuleInfo> &modules) {
@@ -27,18 +64,206 @@ module_entries_model(const std::vector<fem::ModuleInfo> &modules) {
   return std::make_shared<slint::VectorModel<ModuleEntry>>(entries);
 }
 
-std::shared_ptr<slint::VectorModel<WorkflowStep>> steps_model(const fem::ModuleInfo &module) {
-  std::vector<WorkflowStep> steps;
-  steps.reserve(module.steps.size());
-  for (const auto &step : module.steps) {
-    steps.push_back({slint::SharedString(step.title), slint::SharedString(step.subtitle)});
+/// Flatten Project -> studies -> workflow steps into the rows the tree shows.
+std::shared_ptr<slint::VectorModel<TreeNode>> tree_model(const fem::Project &project) {
+  std::vector<TreeNode> nodes;
+  nodes.push_back({slint::SharedString(kProjectNode),
+                   slint::SharedString(project.name()), slint::SharedString("project"),
+                   0});
+  for (const fem::StudyEntry &entry : project.studies()) {
+    nodes.push_back({slint::SharedString(study_node_id(entry.id)),
+                     slint::SharedString(entry.name), slint::SharedString("study"), 1});
+    const fem::ModuleInfo &module = fem::module_info(entry.module);
+    for (std::size_t i = 0; i < module.steps.size(); ++i) {
+      nodes.push_back({slint::SharedString(step_node_id(entry.id, i)),
+                       slint::SharedString(module.steps[i].title),
+                       slint::SharedString("step"), 2});
+    }
   }
-  return std::make_shared<slint::VectorModel<WorkflowStep>>(steps);
+  return std::make_shared<slint::VectorModel<TreeNode>>(nodes);
+}
+
+/// Step cards of the active study, in workflow order.
+std::shared_ptr<slint::VectorModel<StepCard>> step_cards_model(const fem::Project &project) {
+  std::vector<StepCard> cards;
+  const fem::StudyEntry *active = project.find_study(project.active_study());
+  if (active != nullptr) {
+    const fem::ModuleInfo &module = fem::module_info(active->module);
+    cards.reserve(module.steps.size());
+    for (std::size_t i = 0; i < module.steps.size(); ++i) {
+      cards.push_back({slint::SharedString(step_node_id(active->id, i)),
+                       slint::SharedString(std::to_string(i + 1)),
+                       slint::SharedString(module.steps[i].title),
+                       slint::SharedString(module.steps[i].subtitle)});
+    }
+  }
+  return std::make_shared<slint::VectorModel<StepCard>>(cards);
+}
+
+DetailField field(std::string label, std::string value) {
+  return {slint::SharedString(label), slint::SharedString(value)};
+}
+
+void append_map(std::vector<DetailField> &fields,
+                const std::map<std::string, std::string> &values, const char *empty_label) {
+  if (values.empty()) {
+    fields.push_back(field(empty_label, "none"));
+    return;
+  }
+  for (const auto &[key, value] : values) {
+    fields.push_back(field(key, value));
+  }
+}
+
+/// Which details section a workflow step maps to. The last step of every
+/// module is Results; the first two are always Geometry and Mesh.
+std::string step_kind(const fem::ModuleInfo &module, std::size_t index) {
+  if (index == 0) {
+    return "geometry";
+  }
+  if (index == 1) {
+    return "mesh";
+  }
+  if (index + 1 == module.steps.size()) {
+    return "results";
+  }
+  switch (index) {
+  case 2:
+    return "materials";
+  case 3:
+    return "boundary_conditions";
+  case 4:
+    return "solver";
+  default:
+    return "step";
+  }
+}
+
+struct Details {
+  std::string title;
+  std::string subtitle;
+  std::string kind = "project";
+  std::string study_id;
+  std::vector<DetailField> fields;
+};
+
+Details details_for(const fem::Project &project, const std::string &node) {
+  Details details;
+  const NodeRef reference = parse_node(node);
+
+  if (reference.kind == NodeRef::Kind::project) {
+    details.title = project.name();
+    details.subtitle = "Project overview";
+    details.kind = "project";
+    details.fields.push_back(field("Studies", std::to_string(project.studies().size())));
+    const fem::StudyEntry *active = project.find_study(project.active_study());
+    details.fields.push_back(field("Active study", active != nullptr ? active->name : "none"));
+    return details;
+  }
+
+  const fem::StudyEntry *entry = project.find_study(reference.study_id);
+  if (entry == nullptr) {
+    details.title = "Selection lost";
+    details.subtitle = node;
+    details.fields.push_back(field("Node", node));
+    return details;
+  }
+
+  const fem::ModuleInfo &module = fem::module_info(entry->module);
+  details.study_id = entry->id;
+
+  if (reference.kind == NodeRef::Kind::study) {
+    details.title = entry->name;
+    details.subtitle = module.name + " · " + fem::to_string(module.status);
+    details.kind = "study";
+    details.fields.push_back(field("Study id", entry->id));
+    details.fields.push_back(field("Module", module.name));
+    details.fields.push_back(field("Module status", fem::to_string(module.status)));
+    details.fields.push_back(field(
+        "Mesh file", entry->study.mesh_path.empty() ? "not set" : entry->study.mesh_path));
+    details.fields.push_back(
+        field("Materials", std::to_string(entry->study.materials.size())));
+    details.fields.push_back(
+        field("Boundary conditions", std::to_string(entry->study.boundary_conditions.size())));
+    details.fields.push_back(
+        field("Solver parameters", std::to_string(entry->study.solver_parameters.size())));
+    return details;
+  }
+
+  const std::size_t index = std::min(reference.step, module.steps.size() - 1);
+  const fem::ModuleStep &step = module.steps[index];
+  details.title = step.title;
+  details.subtitle =
+      module.name + " · step " + std::to_string(index + 1) + " · " + step.subtitle;
+  details.kind = step_kind(module, index);
+
+  const std::string mesh_file =
+      entry->study.mesh_path.empty() ? "not set" : entry->study.mesh_path;
+  if (details.kind == "geometry") {
+    details.fields.push_back(field("Module", module.name));
+    details.fields.push_back(field("Mesh file", mesh_file));
+  } else if (details.kind == "mesh") {
+    details.fields.push_back(field("Mesh file", mesh_file));
+  } else if (details.kind == "materials") {
+    append_map(details.fields, entry->study.materials, "Materials");
+  } else if (details.kind == "boundary_conditions") {
+    append_map(details.fields, entry->study.boundary_conditions, "Boundary conditions");
+  } else if (details.kind == "solver") {
+    append_map(details.fields, entry->study.solver_parameters, "Solver parameters");
+  } else if (details.kind == "results") {
+    details.fields.push_back(field("Mesh file", mesh_file));
+  } else {
+    details.fields.push_back(field("Module", module.name));
+  }
+  return details;
+}
+
+void refresh_tree(MainWindow &window, const fem::Project &project) {
+  window.set_tree_nodes(tree_model(project));
+}
+
+void refresh_schematic(MainWindow &window, const fem::Project &project) {
+  const fem::StudyEntry *active = project.find_study(project.active_study());
+  window.set_active_study(
+      active != nullptr ? slint::SharedString(active->name) : slint::SharedString());
+  window.set_active_study_module(
+      active != nullptr ? slint::SharedString(fem::module_info(active->module).name)
+                        : slint::SharedString());
+  window.set_step_cards(step_cards_model(project));
+}
+
+void refresh_details(MainWindow &window, const fem::Project &project,
+                     const std::string &node) {
+  const Details details = details_for(project, node);
+  window.set_details_title(slint::SharedString(details.title));
+  window.set_details_subtitle(slint::SharedString(details.subtitle));
+  window.set_details_kind(slint::SharedString(details.kind));
+  window.set_details_study_id(slint::SharedString(details.study_id));
+  window.set_details_fields(
+      std::make_shared<slint::VectorModel<DetailField>>(details.fields));
+}
+
+void refresh_project(MainWindow &window, const fem::Project &project) {
+  window.set_project_name(slint::SharedString(project.name()));
+  refresh_tree(window, project);
+  refresh_schematic(window, project);
+}
+
+void append_log(std::vector<LogLine> &lines, std::string level, std::string message) {
+  lines.insert(lines.begin(),
+               LogLine{slint::SharedString(level), slint::SharedString(message)});
+  if (lines.size() > 200) {
+    lines.resize(200);
+  }
+}
+
+void refresh_log(MainWindow &window, const std::vector<LogLine> &lines) {
+  window.set_log_entries(std::make_shared<slint::VectorModel<LogLine>>(lines));
 }
 
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
   // The UI only depends on FemService; the factory compiled next to this file
   // picks the backend: the stub in fem_ui, LocalFemService in fem_ui_local.
   // Declared before the window so the service outlives the callbacks that
@@ -47,72 +272,171 @@ int main() {
   FemService *const fem = service.get();
 
   auto window = MainWindow::create();
-  const std::string step_path = "fixtures/cad/plate.step";
+
   const auto &modules = fem::module_catalog();
+
+  // The project is the single source of truth for everything the window
+  // shows. The UI models below are rebuilt from it after every mutation.
+  fem::Project project("FEM Workbench");
+  fem::ModuleId pending_module = modules.front().id;
+  std::string selected_node = std::string(kProjectNode);
+  std::vector<LogLine> log_lines;
+
+  // Open STEP has no file picker yet: the STEP file is the optional first
+  // command-line argument, so the UI carries no fixture path of its own.
+  const std::string step_path = argc > 1 ? argv[1] : std::string{};
 
   // Solver and mesh work runs here, off the UI thread. Completions are posted
   // back with slint::invoke_from_event_loop, so they may touch the window.
   JobRunner runner;
 
   window->set_module_entries(module_entries_model(modules));
+  window->set_active_module(slint::SharedString(modules.front().name));
+  window->set_result_path(slint::SharedString("tests/data/result.json"));
+  fem->select_module(fem::to_string(pending_module));
 
-  const auto activate_module = [&](std::size_t index) {
-    const auto &module = modules.at(index);
-    window->set_steps(steps_model(module));
-    window->set_current_step(0);
-    window->set_active_module(slint::SharedString(module.name));
-    window->set_module_status(slint::SharedString(fem::to_string(module.status)));
-    fem->select_module(fem::to_string(module.id));
-    window->set_status(slint::SharedString(fem->status()));
+  // Seed one study so the workbench opens on a populated layout; it is
+  // created through the same model API as the New study action.
+  {
+    const fem::ModuleInfo &module = modules.front();
+    const std::string id = project.add_study(module.name + " 1", module.id).id;
+    project.set_active_study(id);
+    selected_node = study_node_id(id);
+    append_log(log_lines, "info", "Project opened with one study");
+  }
+
+  refresh_project(*window, project);
+  refresh_details(*window, project, selected_node);
+  refresh_log(*window, log_lines);
+  window->set_selected_node(slint::SharedString(selected_node));
+  window->set_status(slint::SharedString("Ready"));
+
+  const auto select_node = [&](const std::string &node) {
+    selected_node = node;
+    window->set_selected_node(slint::SharedString(node));
+    const NodeRef reference = parse_node(node);
+    if (const fem::StudyEntry *entry = project.find_study(reference.study_id)) {
+      project.set_active_study(entry->id);
+      // Follow the study's analysis type so the toolbox and the service agree
+      // with what the schematic and details show.
+      pending_module = entry->module;
+      const fem::ModuleInfo &module = fem::module_info(entry->module);
+      window->set_active_module(slint::SharedString(module.name));
+      fem->select_module(fem::to_string(module.id));
+    }
+    refresh_schematic(*window, project);
+    refresh_details(*window, project, selected_node);
   };
 
-  activate_module(0);
+  window->on_node_selected(
+      [&](const slint::SharedString &node) { select_node(std::string(node)); });
+  window->on_step_selected(
+      [&](const slint::SharedString &node) { select_node(std::string(node)); });
 
   window->on_module_selected([&](const slint::SharedString &name) {
     // The worker owns the service while a job runs: do not call it from here.
-    // `busy` stays set until the posted completion callback clears it, which
-    // also covers the gap between the job ending and the callback running.
     if (window->get_busy()) {
       return;
     }
-    const std::string selected(name);
-    for (std::size_t i = 0; i < modules.size(); ++i) {
-      if (modules[i].name == selected) {
-        activate_module(i);
-        return;
+    const std::string selected_name(name);
+    for (const fem::ModuleInfo &module : modules) {
+      if (module.name != selected_name) {
+        continue;
       }
+      pending_module = module.id;
+      window->set_active_module(slint::SharedString(module.name));
+      fem->select_module(fem::to_string(module.id));
+      append_log(log_lines, "info", "Module selected: " + module.name);
+      refresh_log(*window, log_lines);
+      window->set_status(slint::SharedString(fem->status()));
+      return;
     }
   });
 
-  window->on_open_step([window, fem, step_path]() {
+  window->on_new_study([&]() {
+    if (window->get_busy()) {
+      return;
+    }
+    const fem::ModuleInfo &module = fem::module_info(pending_module);
+    std::string name;
+    for (std::size_t suffix = 1;; ++suffix) {
+      name = module.name + " " + std::to_string(suffix);
+      const bool used =
+          std::any_of(project.studies().begin(), project.studies().end(),
+                      [&](const fem::StudyEntry &entry) { return entry.name == name; });
+      if (!used) {
+        break;
+      }
+    }
+
+    const std::string id = project.add_study(name, module.id).id;
+    project.set_active_study(id);
+    selected_node = study_node_id(id);
+    window->set_selected_node(slint::SharedString(selected_node));
+    append_log(log_lines, "action", "New study: " + name + " (" + module.name + ")");
+
+    refresh_project(*window, project);
+    refresh_details(*window, project, selected_node);
+    refresh_log(*window, log_lines);
+    window->set_status(slint::SharedString("Study created"));
+  });
+
+  window->on_remove_study([&](const slint::SharedString &id) {
+    if (window->get_busy()) {
+      return;
+    }
+    const fem::StudyEntry *entry = project.find_study(std::string(id));
+    if (entry == nullptr) {
+      return;
+    }
+    // remove_study invalidates the entry: copy what is needed first.
+    const std::string name = entry->name;
+    project.remove_study(std::string(id));
+    selected_node = project.active_study().empty()
+                        ? std::string(kProjectNode)
+                        : study_node_id(project.active_study());
+    window->set_selected_node(slint::SharedString(selected_node));
+    append_log(log_lines, "warn", "Removed study: " + name);
+
+    refresh_project(*window, project);
+    refresh_details(*window, project, selected_node);
+    refresh_log(*window, log_lines);
+  });
+
+  window->on_open_step([&]() {
     if (window->get_busy()) {
       window->set_status("Wait for the running job to finish");
       return;
     }
+    if (step_path.empty()) {
+      const std::string message = "No STEP file: pass one on the command line";
+      window->set_status(slint::SharedString(message));
+      append_log(log_lines, "warn", message);
+      refresh_log(*window, log_lines);
+      return;
+    }
     fem->open_step(step_path);
     window->set_status(slint::SharedString(fem->status()));
+    append_log(log_lines, "action", fem->status());
+    refresh_log(*window, log_lines);
     std::cout << "open-step: " << fem->status() << '\n';
   });
 
-  // Launching the CAD editor is a desktop integration, not a solver call, so
-  // it stays a stub instead of widening FemService.
-  window->on_edit_in_solidcraft([window]() {
-    const std::string message = "Stub: SolidCraft integration is not wired yet";
-    window->set_status(slint::SharedString(message));
-    std::cout << "edit-in-solidcraft: " << message << '\n';
-  });
-
-  window->on_export_mesh([window, fem, &runner]() {
+  window->on_export_mesh([&]() {
     if (window->get_busy()) {
       return;
     }
     window->set_busy(true);
     window->set_status("Meshing...");
+    append_log(log_lines, "action", "Mesh requested");
+    refresh_log(*window, log_lines);
     const bool accepted = runner.submit(
         [fem]() { fem->generate_mesh(); },
-        [window, fem]() {
+        [&]() {
           window->set_busy(false);
           window->set_status(slint::SharedString(fem->status()));
+          append_log(log_lines, "info", fem->status());
+          refresh_log(*window, log_lines);
           std::cout << "export-mesh: " << fem->status() << '\n';
         });
     if (!accepted) {
@@ -121,17 +445,21 @@ int main() {
     }
   });
 
-  window->on_run_solver([window, fem, &runner]() {
+  window->on_run_solver([&]() {
     if (window->get_busy()) {
       return;
     }
     window->set_busy(true);
     window->set_status("Solver running...");
+    append_log(log_lines, "action", "Solve requested");
+    refresh_log(*window, log_lines);
     const bool accepted = runner.submit(
         [fem]() { fem->run_solver(); },
-        [window, fem]() {
+        [&]() {
           window->set_busy(false);
           window->set_status(slint::SharedString(fem->status()));
+          append_log(log_lines, "info", fem->status());
+          refresh_log(*window, log_lines);
           std::cout << "run-solver: " << fem->status() << '\n';
         });
     if (!accepted) {
@@ -143,7 +471,7 @@ int main() {
   // The result file is a small local document, so it is read on the UI thread
   // instead of going through the JobRunner. A parse failure resets the display
   // and reports the error in the Results step and the status bar.
-  window->on_load_results([window]() {
+  window->on_load_results([&]() {
     const std::string path(window->get_result_path());
     try {
       const ResultSummary summary = result_summary_from_file(path);
@@ -160,6 +488,7 @@ int main() {
           std::make_shared<slint::VectorModel<slint::SharedString>>(outputs));
       window->set_result_error(slint::SharedString(summary.error));
       window->set_status(slint::SharedString("Results: " + path));
+      append_log(log_lines, "info", "Loaded results from " + path);
     } catch (const std::exception &error) {
       window->set_result_backend("-");
       window->set_result_status("no results");
@@ -168,7 +497,9 @@ int main() {
           std::make_shared<slint::VectorModel<slint::SharedString>>());
       window->set_result_error(slint::SharedString(error.what()));
       window->set_status("Cannot load results");
+      append_log(log_lines, "error", std::string("Cannot load results: ") + error.what());
     }
+    refresh_log(*window, log_lines);
   });
 
   window->run();
