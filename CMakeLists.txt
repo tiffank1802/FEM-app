@@ -15,6 +15,15 @@ target_include_directories(fem_contracts INTERFACE
 )
 target_compile_features(fem_contracts INTERFACE cxx_std_20)
 
+# Vendored single-header HTTP server/client (cpp-httplib, MIT): see
+# third_party/httplib/README.md.
+find_package(Threads REQUIRED)
+add_library(fem_httplib INTERFACE)
+target_include_directories(fem_httplib INTERFACE
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/third_party/httplib>
+)
+target_link_libraries(fem_httplib INTERFACE Threads::Threads)
+
 add_library(fem_modules src/modules/module_catalog.cc)
 target_link_libraries(fem_modules PUBLIC fem_contracts)
 
@@ -525,6 +534,24 @@ if(FEM_WITH_DEALII)
       set_tests_properties(apps.fem_sidecar
         PROPERTIES LABELS "sidecar" TIMEOUT 600
       )
+
+      # HTTP API of the sidecar, driven from a native socket client:
+      # the binary binds an ephemeral port (--http 0), a study is POSTed,
+      # its stored result is fetched, and the error paths are checked. It is
+      # POSIX-only because the test forks and signals the child.
+      if(UNIX)
+        add_executable(test_fem_sidecar_http tests/test_fem_sidecar_http.cc)
+        target_link_libraries(test_fem_sidecar_http fem_contracts fem_httplib)
+        target_compile_definitions(test_fem_sidecar_http PRIVATE
+          FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+          SIDECAR_BIN="$<TARGET_FILE:fem_sidecar>"
+        )
+        add_dependencies(test_fem_sidecar_http fem_sidecar)
+        add_test(NAME sidecar.http COMMAND test_fem_sidecar_http)
+        set_tests_properties(sidecar.http
+          PROPERTIES LABELS "sidecar" TIMEOUT 600
+        )
+      endif()
     endif()
   elseif(FEM_REQUIRE_DEALII)
     message(FATAL_ERROR
