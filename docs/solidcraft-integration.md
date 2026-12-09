@@ -124,6 +124,47 @@ prefers: by hand, by a job scheduler (Slurm, PBS), or by a per-user service
 (launchd on macOS, systemd on Linux, Task Scheduler on Windows). None of that
 touches SolidCraft.
 
+### The sidecar HTTP API
+
+`fem_sidecar --http PORT` (or `--serve PORT`, an alias) serves the same study
+pipeline over HTTP instead of watching a folder; the two modes are mutually
+exclusive. The server binds `127.0.0.1` and sends permissive CORS headers so the
+web UI, served from another local port, can call it. With port `0` the OS picks
+a port and the sidecar prints `listening on http://127.0.0.1:<port>`.
+
+| Method and path | Body | Response |
+|---|---|---|
+| `GET /api/health` | - | `200` `{"status":"ok"}` |
+| `POST /api/studies` | a study document | `200` the result document with an `id`; `400` when the body is not a valid study |
+| `GET /api/studies/<id>` | - | `200` the stored result document; `404` for an unknown id |
+
+The result document is the same shape the watcher writes, with `id` instead of
+`study`:
+
+```json
+{
+  "id": "1",
+  "backend": "dealii-elasticity",
+  "status": "done",
+  "iterations": 8,
+  "outputs": ["/tmp/fem-results/1.vtu"]
+}
+```
+
+- A study that parses but fails to run (missing mesh, solver error) is not an
+  HTTP error: the response is `200` with `"status": "failed"` and an `error`
+  field, like the watcher's `.study.failed.json`.
+- Relative `mesh_path`s resolve against the sidecar's working directory, and
+  `--output DIR` (default: the working directory) receives the solver output.
+- Stored results live in memory for the life of the process.
+- Solves are serialised and executed on the sidecar's main thread, because MPI
+  may only be used from the thread that initialised it; the health endpoint
+  stays responsive while a solve runs.
+
+The web build of the UI uses this API: `RemoteFemService` posts the study and
+reads the result back (see `ui/web/README.md`). The HTTP server and the native
+test's client come from the vendored cpp-httplib (`third_party/httplib`).
+
 ## The plugin is not the solver
 
 The plugin's whole job is to make the handoff: a reproducible STEP export and a

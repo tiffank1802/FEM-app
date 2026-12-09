@@ -23,7 +23,7 @@ ui/
   fem_service_factory_web.cc    web factory compiled into fem_ui under Emscripten
   fem_service_factory_local.cc  deal.II factory compiled into fem_ui_local
   stub_fem_service.h/.cc    status-only backend used until the solver lands
-  remote_fem_service.h/.cc  web backend stub: reports "remote solver not configured"
+  remote_fem_service.h/.cc  web backend: forwards studies to fem_sidecar over HTTP
   local_fem_service.h/.cc   deal.II-backed backend (mesh metadata + linear elasticity)
   result_summary.h/.cc      reader for the sidecar <study>.result.json
   job_runner.h/.cc          worker thread + UI-thread completion posting
@@ -92,8 +92,9 @@ on every backend:
   existing `.msh` file and says so in the status message.
 - The web build of `fem_ui` (Emscripten) compiles
   `fem_service_factory_web.cc` and gets `RemoteFemService`
-  (`ui/remote_fem_service.h`), a documented stub that reports "Remote solver
-  not configured" until an HTTP backend exists.
+  (`ui/remote_fem_service.h`), which forwards the study to a `fem_sidecar`
+  running the solver over HTTP. The fetch call exists only in the WASM build;
+  native builds keep the stub messages, which the contract test exercises.
 
 Calls are synchronous, so the service must return quickly; the solver runs on
 a `JobRunner` worker thread and reports progress, as described in

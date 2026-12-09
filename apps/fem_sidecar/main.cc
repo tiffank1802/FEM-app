@@ -1,10 +1,17 @@
 // Headless sidecar for the SolidCraft FEM handoff.
 //
-// The SolidCraft plugin writes `<study>.study.json` (plus a STEP file) into a
-// shared folder; see docs/solidcraft-integration.md. This program watches that
-// folder, runs the deal.II backend selected for each study, records the outcome
-// as `<study>.result.json` and renames the study to `.study.done.json` or
-// `.study.failed.json`. The original study file is never deleted.
+// Two modes share the same study pipeline (see docs/solidcraft-integration.md):
+//
+//  - `--watch DIR`: the SolidCraft plugin writes `<study>.study.json` (plus a
+//    STEP file) into a shared folder. This program watches that folder, runs
+//    the deal.II backend selected for each study, records the outcome as
+//    `<study>.result.json` and renames the study to `.study.done.json` or
+//    `.study.failed.json`. The original study file is never deleted.
+//  - `--http PORT`: a small JSON API for the web UI: `GET /api/health`,
+//    `POST /api/studies` (body: a study document, response: its result
+//    document) and `GET /api/studies/<id>` (the stored result, or 404). The
+//    server binds 127.0.0.1 and enables CORS so a page served from another
+//    local port can call it.
 
 #include <deal.II/base/mpi.h>
 
@@ -23,8 +30,11 @@
 #include <fem/solvers/stokes.h>
 #include <fem/study/study_json.h>
 
+#include <httplib.h>
+
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <csignal>
 #include <cstdio>
 #include <filesystem>
@@ -33,11 +43,13 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -55,6 +67,7 @@ struct Options {
   fs::path output_dir; // empty: results are written beside the study
   bool once = false;
   std::chrono::milliseconds poll_interval{1000};
+  int http_port = -1; // -1: HTTP mode disabled; 0: the OS picks a free port
 };
 
 /// Metadata a backend exposes beyond the SolverBackend interface.
@@ -69,6 +82,7 @@ using Probes = std::map<std::string, RunProbe>;
 
 /// Outcome of one processed study.
 struct StudyOutcome {
+  std::string id; // HTTP mode: the id the result is stored under
   fs::path study_path;
   fs::path result_path;
   std::string backend_id;
@@ -209,10 +223,19 @@ std::string json_escape(const std::string &value) {
   return escaped;
 }
 
-void write_result_json(const StudyOutcome &outcome) {
+/// Serialises an outcome to the result document.
+///
+/// The watcher writes it next to the study (`study` field); the HTTP service
+/// returns it to the client and stores it by `id` (no study path exists there).
+std::string outcome_json(const StudyOutcome &outcome) {
   std::ostringstream out;
   out << "{\n";
-  out << "  \"study\": \"" << json_escape(outcome.study_path.string()) << "\",\n";
+  if (!outcome.id.empty()) {
+    out << "  \"id\": \"" << json_escape(outcome.id) << "\",\n";
+  }
+  if (!outcome.study_path.empty()) {
+    out << "  \"study\": \"" << json_escape(outcome.study_path.string()) << "\",\n";
+  }
   out << "  \"backend\": \"" << json_escape(outcome.backend_id) << "\",\n";
   out << "  \"status\": \"" << json_escape(outcome.status) << "\",\n";
   if (outcome.has_iterations) {
@@ -230,14 +253,79 @@ void write_result_json(const StudyOutcome &outcome) {
     out << ",\n  \"error\": \"" << json_escape(outcome.error) << '"';
   }
   out << "\n}\n";
+  return out.str();
+}
 
+void write_result_json(const StudyOutcome &outcome) {
   std::ofstream file(outcome.result_path);
   if (!file) {
     throw std::runtime_error("cannot open " + outcome.result_path.string() + " for writing");
   }
-  file << out.str();
+  file << outcome_json(outcome);
   if (!file) {
     throw std::runtime_error("cannot write " + outcome.result_path.string());
+  }
+}
+
+/// Runs one parsed study through the backend registry.
+///
+/// Shared by the file watcher and the HTTP service. @p base_dir resolves
+/// relative mesh paths (the study document's directory, or the server's
+/// working directory) and @p result_dir receives the default solver output.
+/// Fills the run fields of @p outcome and never throws: a backend failure is
+/// recorded as status "failed" with its error, like the watcher does.
+void run_study(fem::BackendRegistry &registry, const Probes &probes, fem::Study study,
+               const fs::path &base_dir, const fs::path &result_dir, const std::string &stem,
+               const std::string &label, StudyOutcome &outcome, std::ostream &log) {
+  try {
+    std::error_code ec;
+    fs::create_directories(result_dir, ec);
+    if (ec) {
+      throw std::runtime_error("cannot create output directory " + result_dir.string() + ": " +
+                               ec.message());
+    }
+
+    // The plugin writes portable relative paths; they are relative to the
+    // study document, not to the sidecar's working directory.
+    if (fs::path mesh(study.mesh_path); mesh.is_relative()) {
+      study.mesh_path = (base_dir / mesh).lexically_normal().string();
+    }
+    if (!fs::exists(study.mesh_path)) {
+      throw std::runtime_error("mesh not found: " + study.mesh_path +
+                               " (STEP meshing is not part of this sidecar)");
+    }
+
+    // Keep the solver outputs out of the watched/source folder unless the
+    // study chooses a path explicitly.
+    if (!study.solver_parameters.contains("output")) {
+      study.solver_parameters["output"] = (result_dir / (stem + ".vtu")).string();
+    }
+
+    outcome.backend_id = registry.backend_for(study.module).info().id;
+
+    fem::StudyRunner runner(registry);
+    (void)runner.run(study);
+
+    if (const auto probe = probes.find(outcome.backend_id); probe != probes.end()) {
+      const RunReport report = probe->second();
+      outcome.has_iterations = report.has_iterations;
+      outcome.iterations = report.iterations;
+      outcome.output_paths = report.output_paths;
+    }
+    outcome.status = "done";
+    log << "done: " << label << " backend=" << outcome.backend_id;
+    if (outcome.has_iterations) {
+      log << " iterations=" << outcome.iterations;
+    }
+    log << '\n';
+  } catch (const std::exception &error) {
+    outcome.status = "failed";
+    outcome.error = error.what();
+    log << "failed: " << label << ": " << outcome.error << '\n';
+  } catch (...) {
+    outcome.status = "failed";
+    outcome.error = "unknown error";
+    log << "failed: " << label << ": unknown error\n";
   }
 }
 
@@ -263,41 +351,9 @@ StudyOutcome process_study(fem::BackendRegistry &registry, const Probes &probes,
                                ec.message());
     }
 
-    fem::Study study = fem::study_from_json(study_path.string());
-
-    // The plugin writes portable relative paths; they are relative to the
-    // study document, not to the sidecar's working directory.
-    if (fs::path mesh(study.mesh_path); mesh.is_relative()) {
-      study.mesh_path = (parent / mesh).lexically_normal().string();
-    }
-    if (!fs::exists(study.mesh_path)) {
-      throw std::runtime_error("mesh not found: " + study.mesh_path +
-                               " (STEP meshing is not part of this sidecar)");
-    }
-
-    // Keep the solver outputs out of the watched/source folder unless the
-    // study chooses a path explicitly.
-    if (!study.solver_parameters.contains("output")) {
-      study.solver_parameters["output"] = (result_dir / (stem + ".vtu")).string();
-    }
-
-    outcome.backend_id = registry.backend_for(study.module).info().id;
-
-    fem::StudyRunner runner(registry);
-    (void)runner.run(study);
-
-    if (const auto probe = probes.find(outcome.backend_id); probe != probes.end()) {
-      const RunReport report = probe->second();
-      outcome.has_iterations = report.has_iterations;
-      outcome.iterations = report.iterations;
-      outcome.output_paths = report.output_paths;
-    }
-    outcome.status = "done";
-    log << "done: " << study_path.filename() << " backend=" << outcome.backend_id;
-    if (outcome.has_iterations) {
-      log << " iterations=" << outcome.iterations;
-    }
-    log << '\n';
+    const fem::Study study = fem::study_from_json(study_path.string());
+    run_study(registry, probes, study, parent, result_dir, stem, study_path.filename().string(),
+              outcome, log);
   } catch (const std::exception &error) {
     outcome.status = "failed";
     outcome.error = error.what();
@@ -349,17 +405,233 @@ std::vector<StudyOutcome> process_pending(fem::BackendRegistry &registry, const 
   return outcomes;
 }
 
+std::string error_json(const std::string &message) {
+  return "{\"error\": \"" + json_escape(message) + "\"}\n";
+}
+
+/// Hands solver jobs to the thread that called MPI_Init.
+///
+/// deal.II backends may call MPI even in a serial run, and with the default MPI
+/// threading level those calls are only valid on the initializing thread. HTTP
+/// handlers run on cpp-httplib worker threads, so they queue the job here and
+/// block until the main loop has executed it. The submit mutex serialises the
+/// handlers, which also keeps one solve at a time: the registered backend
+/// instances are not thread-safe.
+class SolverQueue {
+public:
+  /// Runs @p job on the main thread and waits for it. Returns false when the
+  /// server is stopping and the job was not run.
+  bool run_on_main_thread(std::function<void()> job) {
+    std::unique_lock submission(submission_mutex_);
+    std::unique_lock lock(mutex_);
+    if (stop_) {
+      return false;
+    }
+    job_ = std::move(job);
+    has_job_ = true;
+    wake_.notify_all();
+    wake_.wait(lock, [this] { return !has_job_ || stop_; });
+    const bool ran = !has_job_;
+    job_ = nullptr;
+    return ran;
+  }
+
+  /// Main-loop side: runs the queued job, waiting at most @p timeout for one.
+  /// Returns false once stop() was called.
+  bool execute_pending(std::chrono::milliseconds timeout = std::chrono::milliseconds(100)) {
+    std::function<void()> job;
+    {
+      std::unique_lock lock(mutex_);
+      wake_.wait_for(lock, timeout, [this] { return has_job_ || stop_; });
+      if (stop_) {
+        return false;
+      }
+      if (!has_job_) {
+        return true;
+      }
+      job = std::move(job_);
+    }
+    job(); // run_study never throws
+    {
+      std::lock_guard lock(mutex_);
+      has_job_ = false;
+    }
+    wake_.notify_all();
+    return true;
+  }
+
+  void stop() {
+    {
+      std::lock_guard lock(mutex_);
+      stop_ = true;
+    }
+    wake_.notify_all();
+  }
+
+private:
+  std::mutex submission_mutex_; // one queued job at a time
+  std::mutex mutex_;
+  std::condition_variable wake_;
+  std::function<void()> job_;
+  bool has_job_ = false;
+  bool stop_ = false;
+};
+
+/// Results of the HTTP service, kept in memory for the life of the process.
+struct HttpState {
+  HttpState(fem::BackendRegistry &registry_in, Probes &probes_in, const Options &options_in,
+            SolverQueue &solver_in, std::ostream &log_in)
+      : registry(registry_in), probes(probes_in), options(options_in), solver(solver_in),
+        log(log_in) {}
+
+  fem::BackendRegistry &registry;
+  Probes &probes;
+  const Options &options;
+  SolverQueue &solver;
+  std::ostream &log;
+
+  std::mutex results_mutex;
+  std::map<std::string, std::string> results;
+  unsigned long next_id = 0;
+
+  std::string next_study_id() {
+    std::lock_guard lock(results_mutex);
+    return std::to_string(++next_id);
+  }
+
+  void store(const std::string &id, std::string document) {
+    std::lock_guard lock(results_mutex);
+    results[id] = std::move(document);
+  }
+
+  bool find(const std::string &id, std::string &document) {
+    std::lock_guard lock(results_mutex);
+    const auto entry = results.find(id);
+    if (entry == results.end()) {
+      return false;
+    }
+    document = entry->second;
+    return true;
+  }
+};
+
+/// Serves the JSON API on 127.0.0.1 until SIGINT/SIGTERM.
+///
+/// Port 0 binds an ephemeral port; the bound port is printed so a supervisor
+/// (or the test) can connect. Study runs are executed on this (main) thread by
+/// SolverQueue while the HTTP workers only wait for their result.
+int serve_http(const Options &options, fem::BackendRegistry &registry, Probes &probes,
+               std::ostream &log) {
+  httplib::Server server;
+  SolverQueue solver;
+  HttpState state(registry, probes, options, solver, log);
+
+  // The page calling this API is served from another origin (for example the
+  // Emscripten dev server on :8000), so every response carries CORS headers.
+  server.set_default_headers(httplib::Headers{
+      {"Access-Control-Allow-Origin", "*"},
+      {"Access-Control-Allow-Methods", "GET, POST, OPTIONS"},
+      {"Access-Control-Allow-Headers", "Content-Type"},
+  });
+
+  server.Options(R"(.*)", [](const httplib::Request &, httplib::Response &response) {
+    response.status = 204;
+  });
+
+  server.Get("/api/health", [](const httplib::Request &, httplib::Response &response) {
+    response.set_content(R"({"status":"ok"})", "application/json");
+  });
+
+  server.Post("/api/studies", [&state](const httplib::Request &request,
+                                      httplib::Response &response) {
+    fem::Study study;
+    try {
+      std::istringstream input(request.body);
+      study = fem::study_from_json(input);
+    } catch (const std::exception &error) {
+      response.status = 400;
+      response.set_content(error_json(error.what()), "application/json");
+      return;
+    }
+
+    const std::string id = state.next_study_id();
+    const fs::path result_dir =
+        state.options.output_dir.empty() ? fs::current_path() : state.options.output_dir;
+    StudyOutcome outcome;
+    outcome.id = id;
+    const bool ran = state.solver.run_on_main_thread([&] {
+      state.log << "http: processing study " << id << '\n';
+      run_study(state.registry, state.probes, study, fs::current_path(), result_dir, id,
+                "study " + id, outcome, state.log);
+    });
+    if (!ran) {
+      response.status = 503;
+      response.set_content(error_json("sidecar is shutting down"), "application/json");
+      return;
+    }
+
+    const std::string document = outcome_json(outcome);
+    state.store(id, document);
+    response.set_content(document, "application/json");
+  });
+
+  server.Get(R"(/api/studies/([A-Za-z0-9_-]+))",
+             [&state](const httplib::Request &request, httplib::Response &response) {
+               std::string document;
+               if (!state.find(std::string(request.matches[1]), document)) {
+                 response.status = 404;
+                 response.set_content(error_json("unknown study id"), "application/json");
+                 return;
+               }
+               response.set_content(document, "application/json");
+             });
+
+  int bound_port = options.http_port;
+  if (options.http_port == 0) {
+    bound_port = server.bind_to_any_port("127.0.0.1");
+    if (bound_port < 0) {
+      std::cerr << "fem_sidecar: cannot bind an HTTP port on 127.0.0.1\n";
+      return 1;
+    }
+  } else if (!server.bind_to_port("127.0.0.1", options.http_port)) {
+    std::cerr << "fem_sidecar: cannot bind HTTP port " << options.http_port
+              << " on 127.0.0.1\n";
+    return 1;
+  }
+
+  std::cout << "listening on http://127.0.0.1:" << bound_port << std::endl;
+
+  std::thread serving([&server] { server.listen_after_bind(); });
+  while (g_interrupted == 0) {
+    solver.execute_pending();
+  }
+  solver.stop();
+  server.stop();
+  serving.join();
+  std::cout << "stopped" << std::endl;
+  return 0;
+}
+
 void print_usage(std::ostream &out) {
   out << "usage: fem_sidecar --watch DIR [--output DIR] [--once] [--poll-ms N]\n"
+         "       fem_sidecar --http PORT [--output DIR]\n"
          "\n"
-         "Watches DIR for *.study.json files written by the SolidCraft plugin, runs the\n"
-         "deal.II solver backend selected for each study and writes <study>.result.json.\n"
+         "Runs the deal.II solver backend selected by a study document, either for\n"
+         "*.study.json files in a watched folder or as a JSON API for the web UI.\n"
          "\n"
-         "  --watch DIR    directory scanned for *.study.json (required)\n"
-         "  --output DIR   write result JSON and default solver output under DIR\n"
-         "  --once         process the current studies and exit\n"
+         "  --watch DIR    directory scanned for *.study.json (watcher mode)\n"
+         "  --http PORT    serve the JSON API on 127.0.0.1:PORT (0 picks a free port)\n"
+         "  --serve PORT   alias for --http\n"
+         "  --output DIR   write solver output (and watcher result JSON) under DIR\n"
+         "  --once         process the current studies and exit (watcher mode)\n"
          "  --poll-ms N    polling interval in milliseconds (default 1000)\n"
          "  --help         show this help\n"
+         "\n"
+         "HTTP API:\n"
+         "  GET  /api/health          -> {\"status\":\"ok\"}\n"
+         "  POST /api/studies         body: a study document; response: its result\n"
+         "                            document with an \"id\"\n"
+         "  GET  /api/studies/<id>    the stored result document, or 404\n"
          "\n"
          "Finished studies are renamed to <study>.study.done.json or\n"
          "<study>.study.failed.json; the original file is never deleted.\n";
@@ -368,7 +640,8 @@ void print_usage(std::ostream &out) {
 bool parse_cli(int argc, char **argv, Options &options, bool &help, std::string &error) {
   for (int i = 1; i < argc; ++i) {
     const std::string argument = argv[i];
-    if (argument == "--watch" || argument == "--output" || argument == "--poll-ms") {
+    if (argument == "--watch" || argument == "--output" || argument == "--poll-ms" ||
+        argument == "--http" || argument == "--serve") {
       if (i + 1 >= argc) {
         error = argument + " needs a value";
         return false;
@@ -378,6 +651,18 @@ bool parse_cli(int argc, char **argv, Options &options, bool &help, std::string 
         options.watch_dir = value;
       } else if (argument == "--output") {
         options.output_dir = value;
+      } else if (argument == "--http" || argument == "--serve") {
+        try {
+          std::size_t consumed = 0;
+          const long long port = std::stoll(value, &consumed);
+          if (consumed != value.size() || port < 0 || port > 65535) {
+            throw std::invalid_argument("not a port");
+          }
+          options.http_port = static_cast<int>(port);
+        } catch (const std::exception &) {
+          error = argument + " needs a port between 0 and 65535, got '" + value + "'";
+          return false;
+        }
       } else {
         try {
           std::size_t consumed = 0;
@@ -400,9 +685,19 @@ bool parse_cli(int argc, char **argv, Options &options, bool &help, std::string 
       return false;
     }
   }
-  if (!help && options.watch_dir.empty()) {
-    error = "--watch DIR is required";
-    return false;
+  if (!help) {
+    if (options.http_port >= 0 && !options.watch_dir.empty()) {
+      error = "choose one mode: --watch DIR or --http PORT";
+      return false;
+    }
+    if (options.http_port >= 0 && options.once) {
+      error = "--once only applies to --watch";
+      return false;
+    }
+    if (options.http_port < 0 && options.watch_dir.empty()) {
+      error = "--watch DIR or --http PORT is required";
+      return false;
+    }
   }
   return true;
 }
@@ -452,6 +747,10 @@ int main(int argc, char **argv) {
       std::cout << ' ' << backend->info().id;
     }
     std::cout << std::endl;
+
+    if (options.http_port >= 0) {
+      return serve_http(options, registry, probes, std::cout);
+    }
 
     if (options.once) {
       process_pending(registry, probes, options, std::cout);
