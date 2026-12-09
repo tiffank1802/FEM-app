@@ -212,8 +212,16 @@ std::map<Point, Displacement> read_displacement(const std::filesystem::path &pat
   }
 
   std::map<Point, Displacement> result;
+  // The serial reference is ASCII Float64 while the parallel pieces are
+  // binary Float32. Round the key coordinates so the same mesh vertex maps to
+  // the same key on both sides; 1e-4 mm is far below any mesh feature.
+  constexpr double point_rounding = 1e-4;
+  const auto quantize = [](const double value) {
+    return std::round(value / point_rounding) * point_rounding;
+  };
   for (std::size_t i = 0; i < n_points; ++i) {
-    const Point point{{coordinates[3 * i], coordinates[3 * i + 1], coordinates[3 * i + 2]}};
+    const Point point{{quantize(coordinates[3 * i]), quantize(coordinates[3 * i + 1]),
+                       quantize(coordinates[3 * i + 2])}};
     const Displacement displacement{{values[3 * i], values[3 * i + 1], values[3 * i + 2]}};
     const auto [entry, inserted] = result.emplace(point, displacement);
     if (!inserted) {
