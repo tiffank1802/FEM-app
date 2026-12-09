@@ -3,6 +3,8 @@
 #include <fem/io/mesh_reader.h>
 
 #include <deal.II/base/function_lib.h>
+#include <deal.II/base/function_parser.h>
+#include <deal.II/base/numbers.h>
 #include <deal.II/base/quadrature.h>
 #include <deal.II/base/quadrature_lib.h>
 #include <deal.II/base/symmetric_tensor.h>
@@ -36,6 +38,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <map>
 #include <memory>
 #include <set>
@@ -52,6 +55,7 @@ constexpr double default_youngs_modulus = 210000.0; // MPa
 constexpr double default_poisson_ratio = 0.3;
 constexpr const char *domain_material = "domain";
 constexpr std::string_view traction_prefix = "traction=";
+constexpr std::string_view displacement_prefix = "displacement=";
 constexpr std::string_view fixed_prefix = "fixed";
 
 std::string trim(std::string text) {
@@ -86,6 +90,37 @@ unsigned int parse_positive_integer(const std::string &text, const std::string &
     throw std::runtime_error(what + " '" + text + "' must be a positive integer");
   }
   return static_cast<unsigned int>(value);
+}
+
+/// Position variable names understood by the expression parser, one per
+/// coordinate of the mesh.
+template <int dim> std::string coordinate_variables() {
+  if constexpr (dim == 1) {
+    return "x";
+  } else if constexpr (dim == 2) {
+    return "x,y";
+  } else {
+    return "x,y,z";
+  }
+}
+
+/// Initializes @p function (already sized to its number of components) from
+/// an expression string.
+///
+/// The syntax is the one of deal.II's FunctionParser (muparser): arithmetic,
+/// `sin`/`cos`/`exp`/... , the position variables `x`, `y`, `z` and the
+/// constant `pi`. Vector-valued expressions separate their components with
+/// `;`.
+template <int dim>
+void initialize_expression(dealii::FunctionParser<dim> &function,
+                           const std::string &expression, const std::string &what) {
+  const std::map<std::string, double> constants{{"pi", dealii::numbers::PI}};
+  try {
+    function.initialize(coordinate_variables<dim>(), expression, constants);
+  } catch (const std::exception &error) {
+    throw std::runtime_error(what + ": invalid expression '" + expression +
+                             "': " + error.what());
+  }
 }
 
 /// Isotropic linear-elastic material in MPa.
@@ -160,14 +195,18 @@ struct BoundaryConditions {
   std::map<dealii::types::boundary_id, std::set<unsigned int>> fixed;
   /// Uniform traction in MPa along the outward normal on these boundaries.
   std::map<dealii::types::boundary_id, double> traction;
+  /// Prescribed displacement as an expression of the position, one `;`
+  /// separated component per coordinate (e.g. `sin(pi*x);cos(pi*y)`).
+  std::map<dealii::types::boundary_id, std::string> displacement;
 };
 
-/// Parses `fixed`, `fixed-<component>` and `traction=<value>` specifications.
+/// Parses `fixed`, `fixed-<component>`, `traction=<value>` and
+/// `displacement=<expression>` specifications.
 ///
 /// @p dim is the mesh dimension; it validates component names so that
 /// `fixed-z` is rejected on a 2d mesh.
-BoundaryConditions parse_boundary_conditions(const Study &study, const MeshMeta &meta,
-                                             const unsigned int dim) {
+template <int dim>
+BoundaryConditions parse_boundary_conditions(const Study &study, const MeshMeta &meta) {
   std::map<std::string, dealii::types::boundary_id> id_by_name;
   for (const auto &[id, name] : meta.boundary_names) {
     const auto boundary_id = static_cast<dealii::types::boundary_id>(id);
@@ -194,9 +233,9 @@ BoundaryConditions parse_boundary_conditions(const Study &study, const MeshMeta 
     const std::string spec = trim(value);
 
     if (spec == "fixed") {
-      if (conditions.traction.count(id) != 0) {
+      if (conditions.traction.count(id) != 0 || conditions.displacement.count(id) != 0) {
         throw std::runtime_error("boundary '" + name +
-                                 "' has both fixed and traction conditions");
+                                 "' has more than one condition");
       }
       conditions.fixed[id]; // empty component set: fix every component
     } else if (spec.starts_with(fixed_prefix)) {
@@ -205,8 +244,8 @@ BoundaryConditions parse_boundary_conditions(const Study &study, const MeshMeta 
       if (spec.size() != fixed_prefix.size() + 2 || spec[fixed_prefix.size()] != '-') {
         throw std::runtime_error("boundary '" + name + "' has unsupported condition '" +
                                  value +
-                                 "' (expected 'fixed', 'fixed-x', 'fixed-y', 'fixed-z' "
-                                 "or 'traction=<value>')");
+                                 "' (expected 'fixed', 'fixed-x', 'fixed-y', 'fixed-z', "
+                                 "'traction=<value>' or 'displacement=<expression>')");
       }
       const char component_name = spec.back();
       if (component_name < 'x' || component_name > 'z') {
@@ -220,15 +259,15 @@ BoundaryConditions parse_boundary_conditions(const Study &study, const MeshMeta 
                                  std::string(1, component_name) + "' but the mesh is " +
                                  std::to_string(dim) + "d");
       }
-      if (conditions.traction.count(id) != 0) {
+      if (conditions.traction.count(id) != 0 || conditions.displacement.count(id) != 0) {
         throw std::runtime_error("boundary '" + name +
-                                 "' has both fixed and traction conditions");
+                                 "' has more than one condition");
       }
       conditions.fixed[id].insert(component);
     } else if (spec.starts_with(traction_prefix)) {
-      if (conditions.fixed.count(id) != 0) {
+      if (conditions.fixed.count(id) != 0 || conditions.displacement.count(id) != 0) {
         throw std::runtime_error("boundary '" + name +
-                                 "' has both fixed and traction conditions");
+                                 "' has more than one condition");
       }
       const double magnitude =
           parse_double(trim(spec.substr(traction_prefix.size())),
@@ -237,11 +276,25 @@ BoundaryConditions parse_boundary_conditions(const Study &study, const MeshMeta 
         throw std::runtime_error("boundary '" + name + "' traction must be non-zero");
       }
       conditions.traction[id] = magnitude;
+    } else if (spec.starts_with(displacement_prefix)) {
+      if (conditions.fixed.count(id) != 0 || conditions.traction.count(id) != 0) {
+        throw std::runtime_error("boundary '" + name +
+                                 "' has more than one condition");
+      }
+      const std::string expression = trim(spec.substr(displacement_prefix.size()));
+      if (expression.empty()) {
+        throw std::runtime_error("boundary '" + name + "' displacement is empty");
+      }
+      // Validate the expression now so the error names the boundary.
+      dealii::FunctionParser<dim> validation(dim);
+      initialize_expression<dim>(validation, expression,
+                                 "boundary '" + name + "' displacement");
+      conditions.displacement[id] = expression;
     } else {
       throw std::runtime_error("boundary '" + name + "' has unsupported condition '" +
                                value +
-                               "' (expected 'fixed', 'fixed-x', 'fixed-y', 'fixed-z' or "
-                               "'traction=<value>')");
+                               "' (expected 'fixed', 'fixed-x', 'fixed-y', 'fixed-z', "
+                               "'traction=<value>' or 'displacement=<expression>')");
     }
   }
   return conditions;
@@ -385,7 +438,7 @@ template <int dim> void LinearElasticity<dim>::solve() {
   const bool simplex = has_simplex;
 
   const ElasticMaterial material = parse_material(study_);
-  const BoundaryConditions boundary = parse_boundary_conditions(study_, meta, dim);
+  const BoundaryConditions boundary = parse_boundary_conditions<dim>(study_, meta);
 
   unsigned int degree = 1;
   if (const auto found = study_.solver_parameters.find("degree");
@@ -406,6 +459,15 @@ template <int dim> void LinearElasticity<dim>::solve() {
       throw std::runtime_error("solver parameter 'tolerance' must be in (0, 1), got " +
                                found->second);
     }
+  }
+
+  // Optional body force b in -div(sigma) = b, one `;` separated component per
+  // coordinate.
+  std::unique_ptr<dealii::FunctionParser<dim>> body_source;
+  if (const auto found = study_.solver_parameters.find("source");
+      found != study_.solver_parameters.end()) {
+    body_source = std::make_unique<dealii::FunctionParser<dim>>(dim);
+    initialize_expression<dim>(*body_source, found->second, "solver parameter 'source'");
   }
 
   std::filesystem::path output_file(study_.mesh_path);
@@ -454,6 +516,12 @@ template <int dim> void LinearElasticity<dim>::solve() {
                                                     zero_displacement, constraints,
                                                     mask);
   }
+  for (const auto &[id, expression] : boundary.displacement) {
+    dealii::FunctionParser<dim> prescribed(dim);
+    initialize_expression<dim>(prescribed, expression, "boundary displacement");
+    dealii::VectorTools::interpolate_boundary_values(*mapping, dof_handler, id, prescribed,
+                                                    constraints);
+  }
   constraints.close();
 
   dealii::DynamicSparsityPattern dsp(dof_handler.n_dofs());
@@ -468,11 +536,13 @@ template <int dim> void LinearElasticity<dim>::solve() {
   const dealii::FEValuesExtractors::Vector displacements(0);
   dealii::FEValues<dim> fe_values(*mapping, fe_system, *quadrature,
                                  dealii::update_values | dealii::update_gradients |
+                                     dealii::update_quadrature_points |
                                      dealii::update_JxW_values);
   const unsigned int dofs_per_cell = fe_system.n_dofs_per_cell();
   const unsigned int n_q_points = fe_values.n_quadrature_points;
   dealii::FullMatrix<double> cell_matrix(dofs_per_cell, dofs_per_cell);
   dealii::Vector<double> cell_rhs(dofs_per_cell);
+  dealii::Vector<double> body_force(dim);
   std::vector<dealii::types::global_dof_index> local_dof_indices(dofs_per_cell);
   std::vector<dealii::SymmetricTensor<2, dim>> symgrad_phi(dofs_per_cell);
 
@@ -498,6 +568,17 @@ template <int dim> void LinearElasticity<dim>::solve() {
               (lambda * dealii::trace(symgrad_phi[i]) * dealii::trace(symgrad_phi[j]) +
                2.0 * mu * (symgrad_phi[i] * symgrad_phi[j])) *
               fe_values.JxW(q);
+        }
+      }
+      if (body_source) {
+        body_source->vector_value(fe_values.quadrature_point(q), body_force);
+        for (unsigned int i = 0; i < dofs_per_cell; ++i) {
+          const dealii::Tensor<1, dim> shape_value = fe_values[displacements].value(i, q);
+          double value = 0.0;
+          for (unsigned int d = 0; d < dim; ++d) {
+            value += shape_value[d] * body_force[d];
+          }
+          cell_rhs(i) += value * fe_values.JxW(q);
         }
       }
     }
@@ -570,6 +651,12 @@ template <int dim> void LinearElasticity<dim>::solve() {
   data_out.add_data_vector(dof_handler, solution, von_mises);
   data_out.build_patches(*mapping, degree);
 
+  // Plain text keeps the VTU readable and diffable by the verification
+  // harness, like the thermal solver's output.
+  dealii::DataOutBase::VtkFlags vtk_flags;
+  vtk_flags.compression_level = dealii::DataOutBase::CompressionLevel::plain_text;
+  data_out.set_flags(vtk_flags);
+
   if (const std::filesystem::path parent = std::filesystem::path(output_path_).parent_path();
       !parent.empty()) {
     std::filesystem::create_directories(parent);
@@ -578,6 +665,10 @@ template <int dim> void LinearElasticity<dim>::solve() {
   if (!output) {
     throw std::runtime_error("cannot open output file '" + output_path_ + "'");
   }
+  // Full precision keeps the ASCII coordinates and values bit-identical to
+  // the doubles they were produced from (the default is six digits), so the
+  // parallel/verification comparisons can match points exactly.
+  output << std::setprecision(17);
   data_out.write_vtu(output);
   if (!output) {
     throw std::runtime_error("failed to write output file '" + output_path_ + "'");

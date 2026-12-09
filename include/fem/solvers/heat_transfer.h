@@ -22,12 +22,17 @@ namespace fem {
 ///   `1.0 W/m/K`; unknown properties and non-positive conductivities are
 ///   rejected.
 /// - `boundary_conditions`: keys are boundary names reported by `MeshMeta`
-///   (see `MeshReader`), values are `fixed` (temperature 0), `temperature=<value>`
-///   (Dirichlet temperature in K) or `flux=<value>` (uniform normal heat flux
-///   in W/m^2, Neumann). Unlisted boundaries are insulated (zero flux).
+///   (see `MeshReader`), values are `fixed` (temperature 0),
+///   `temperature=<expression>` (Dirichlet temperature in K) or
+///   `flux=<value>` (uniform normal heat flux in W/m^2, Neumann). Unlisted
+///   boundaries are insulated (zero flux). Expressions use the deal.II
+///   FunctionParser syntax with the position variables `x`, `y`, `z` and the
+///   constant `pi`, e.g. `temperature=sin(pi*x)*cos(pi*y)`.
 /// - `solver_parameters`: optional `degree` (default 1), `output` (VTU path,
 ///   defaults to the mesh path with a `.vtu` extension), `max_iterations`
-///   (default 1000) and `tolerance` (relative CG residual, default `1e-9`).
+///   (default 1000), `tolerance` (relative CG residual, default `1e-9`) and
+///   `source` (volumetric heat source f in `-div(k grad T) = f`, an expression
+///   in the position; default none).
 ///
 /// Mesh coordinates are used as read, like in `LinearElasticity`: no length
 /// conversion is applied. With the millimetre fixtures and `k` in `W/m/K`, a

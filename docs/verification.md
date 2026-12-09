@@ -86,7 +86,7 @@ deal.II building blocks: `step-8` (`FESystem`, elasticity), `step-17/18`
 | STR-ANA-02 | analytical | Thick cylinder (Lame) under internal pressure, quarter annulus with symmetry | strain energy vs closed-form Lame energy | observed order 2 within 0.15 (P1), quad and simplex | `tests/verification/structural/verify_linear_elasticity.cc` + `reference/lame_*.csv` |
 | STR-PATCH-01 | analytical | Constant-strain tension patch test on `fixtures/2d/square.msh` | strain energy vs exact linear solution | rel <= 1e-10 (solver precision) | `tests/verification/structural/verify_linear_elasticity.cc` + `reference/tension_patch.csv` |
 | STR-ANA-03 | analytical | Infinite plate with circular hole (Kirsch) | max hoop stress concentration | rel <= 3% on sufficiently large domain; mesh-convergence shown | `tests/structural/test_plate_hole.cc` |
-| STR-MMS-01 | mms | Manufactured displacement on unit square/cube | `L2` displacement, `H1` stress/displacement | observed order >= p for `L2`, >= p-1 for `H1` (p = FE degree), over 3 refinements | `tests/structural/test_mms_elasticity.cc` |
+| STR-MMS-01 | mms | Manufactured displacement on unit square/cube | `L2` displacement, `H1` stress/displacement | observed order >= p for `L2`, >= p-1 for `H1` (p = FE degree), over 3 refinements | `tests/verification/structural/verify_mms_elasticity.cc` + `reference/mms_elasticity_*.csv` (CTest `structural.mms_elasticity_*`) |
 | STR-BEN-01 | benchmark | NAFEMS LE1/LE10-style linear elastic benchmark (or equivalent published case) | displacement/stress at probe points | rel <= 5% or within published band | `tests/reference/structural/` + report |
 | STR-XC-01 | cross-code | Same cantilever/plate-hole in CalculiX or Code_Aster | displacement/stress field | rel <= 5% with documented mesh/model | manual record in `docs/verification.md` appendix |
 | STR-REG-01 | regression | Committed cantilever fixture (tet + hex) | max displacement, reaction sum | rel <= 1e-10 vs golden CSV | CTest |
@@ -95,12 +95,15 @@ deal.II building blocks: `step-8` (`FESystem`, elasticity), `step-17/18`
 Promotion gate: STR-ANA-01/02, STR-MMS-01, STR-REG-01/02 pass on simplex and
 hex paths; STR-ANA-03 or STR-BEN-01 passes.
 
-Implemented so far: STR-PATCH-01 and STR-ANA-02 live in
+Implemented so far: STR-PATCH-01, STR-ANA-02 and STR-MMS-01 live in
 `tests/verification/structural/` (CTest label `structural`). The analytical
 derivations, provenance and golden-file conventions are documented in
 `tests/verification/structural/README.md`. STR-ANA-02 exercises the
 component-wise Dirichlet conditions (`fixed-x`/`fixed-y`) added to
-`LinearElasticity` for symmetry planes.
+`LinearElasticity` for symmetry planes. STR-MMS-01 drives the solver through
+the manufactured body force (`source`) and expression-valued Dirichlet data
+(`displacement=<expression>`) and checks the P1 orders `L2 ~ 2`, `H1 ~ 1`
+on quad and simplex meshes.
 
 ### 5.2 Modal (`modal`)
 
@@ -129,7 +132,7 @@ deal.II building blocks: `step-26` (heat equation, adaptive, transient),
 |---|---|---|---|---|---|
 | THM-ANA-01 | analytical | 1D/2D steady conduction slab, Dirichlet/Neumann | temperature profile, heat flux | rel <= 1e-8 for linear solution with linear elements; otherwise order-consistent | `tests/thermal/test_steady_slab.cc` |
 | THM-ANA-02 | analytical | Transient conduction in slab (Fourier series / erf solution) | temperature at probe over time | rel <= 1% (space/time refined) | `tests/thermal/test_transient_slab.cc` |
-| THM-MMS-01 | mms | Manufactured scalar Poisson/heat source | `L2`/`H1` temperature error | observed order >= p / p-1 over 3 refinements | `tests/thermal/test_mms_heat.cc` |
+| THM-MMS-01 | mms | Manufactured scalar Poisson/heat source | `L2`/`H1` temperature error | observed order >= p / p-1 over 3 refinements | `tests/verification/thermal/verify_mms_heat.cc` + `reference/mms_heat_*.csv` (CTest `thermal.mms_heat_*`) |
 | THM-ANA-03 | analytical | 2D steady conduction, unit square, `T = 0` on three sides, `T = 1` on one side | `L2` temperature error vs Fourier sine series | observed order 1.0 +/- 0.05 for P1 (corner-limited; see below), quad and simplex | `tests/verification/thermal/` + `reference/conduction_*.csv` |
 | THM-REG-01 | regression | Uniform temperature field, insulated boundaries | max-min temperature | abs <= 1e-12 | CTest |
 | THM-REG-02 | regression | Energy balance (steady) | integrated flux in = out | rel <= 1e-6 | CTest |
@@ -137,16 +140,19 @@ deal.II building blocks: `step-26` (heat equation, adaptive, transient),
 
 Promotion gate: THM-ANA-01, THM-MMS-01, THM-REG-01/02 pass.
 
-Implemented so far: THM-ANA-03 lives in `tests/verification/thermal/`
-(CTest label `thermal`, together with `solvers.heat_transfer`). The
-benchmark solves the unit-square Laplace problem with `T = 0` on three
-sides and `T = 1` on the fourth on uniformly refined quad and simplex
-meshes and compares the `L2` temperature error with the analytical
-Fourier series. Because the Dirichlet data jumps at the corners of the
-hot side, the exact solution is not in `H^1` and the P1 `L2` rate is 1,
-not the smooth-solution rate 2; the CTest convergence check uses
-`--expect 1.0`. The derivation, provenance and golden-file conventions
-are documented in `tests/verification/thermal/README.md`.
+Implemented so far: THM-ANA-03 and THM-MMS-01 live in
+`tests/verification/thermal/` (CTest label `thermal`, together with
+`solvers.heat_transfer`). The benchmark THM-ANA-03 solves the unit-square
+Laplace problem with `T = 0` on three sides and `T = 1` on the fourth on
+uniformly refined quad and simplex meshes and compares the `L2` temperature
+error with the analytical Fourier series. Because the Dirichlet data jumps at
+the corners of the hot side, the exact solution is not in `H^1` and the P1
+`L2` rate is 1, not the smooth-solution rate 2; the CTest convergence check
+uses `--expect 1.0`. THM-MMS-01 is the smooth-solution counterpart: a
+manufactured temperature on the unit cube with an exact volumetric source and
+exact Dirichlet data, checking `L2 ~ 2` and `H1 ~ 1` for P1. The derivation,
+provenance and golden-file conventions are documented in
+`tests/verification/thermal/README.md`.
 
 ### 5.4 Acoustics (`acoustics`)
 
