@@ -31,6 +31,7 @@ add_library(fem_solvers
   solvers/parallel_elasticity.cc
   solvers/parallel_heat_transfer.cc
   solvers/parallel_modal_analysis.cc
+  solvers/parallel_stokes.cc
   solvers/plasticity.cc
   solvers/stokes.cc
   solvers/two_phase_flow.cc
