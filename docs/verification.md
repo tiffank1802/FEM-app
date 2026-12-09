@@ -309,6 +309,25 @@ velocity, pressure, divergence and outflow of `ParallelStokes` with the serial
 the velocity, pressure and velocity magnitude fields. A no-flow case exercises
 the parallel pressure gauge pin.
 
+`solvers.mpi_plasticity` (label `mpi`, `mpiexec -n 2`) covers HPC-MPI-01/02 and
+HPC-IO-01 for small-strain J2 plasticity on the uniaxial bar of
+`tests/test_plasticity.cc` (40 x 2 x 2 hexahedra of a quarter bar, symmetry
+planes, 300 MPa axial traction in 6 load steps, E = 210 GPa, yield stress
+200 MPa, hardening 2 GPa). `ParallelPlasticity` runs the same radial return
+mapping and consistent tangent as the serial `Plasticity` backend inside a
+parallel Newton-Raphson loop; the quadrature-point history is kept per locally
+owned cell and committed after each converged load step, and the Newton
+systems are solved with MUMPS LU (the consistent tangent is only guaranteed to
+be symmetric, and the container's PETSc build has no ILU for `mpiaij` matrices
+while BoomerAMG stagnates on this bar). The test compares the displacement
+norm, the gauge stress-strain response (numerical strain from the gauge-plane
+displacement, von Mises stress and equivalent plastic strain) and the maximum
+equivalent plastic strain with the serial backend (rel <= 1e-5 for the
+norm/strain/stress, 1e-4/1e-3 for the plastic quantities) and the 1-rank vs
+N-rank nodal displacement field (rel <= 1e-8); the PVTU record and its pieces
+are checked for the displacement, von Mises and equivalent plastic strain
+fields.
+
 No extra `mpiexec` flags are needed for 2 ranks in the deal.II container
 (OpenMPI, 4 slots): the CTest command is plain `mpiexec -n 2`. Pass
 `--oversubscribe` when asking for more ranks than slots (for example `-n 8` on
