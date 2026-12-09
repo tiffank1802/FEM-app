@@ -39,10 +39,10 @@ impl Study {
     /// empty name or value in any map.
     pub fn validate(&self) -> Result<(), String> {
         if self.mesh_path.is_empty() {
-            return Err(String::from("study mesh path is empty"));
+            return Err(String::from("the mesh path is empty"));
         }
         if self.materials.is_empty() {
-            return Err(String::from("study has no materials"));
+            return Err(String::from("it has no materials"));
         }
         for (what, entries) in [
             ("material", &self.materials),
@@ -51,10 +51,10 @@ impl Study {
         ] {
             for (name, value) in entries {
                 if name.is_empty() {
-                    return Err(alloc::format!("{what} has an empty name"));
+                    return Err(alloc::format!("a {what} has an empty name"));
                 }
                 if value.is_empty() {
-                    return Err(alloc::format!("{what} '{name}' has an empty value"));
+                    return Err(alloc::format!("the {what} '{name}' has an empty value"));
                 }
             }
         }

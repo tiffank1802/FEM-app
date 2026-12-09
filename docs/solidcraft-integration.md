@@ -47,13 +47,26 @@ SolidCraft's plugin runtime executes **WebAssembly components** against
 The `fem-modules` package ([`solidcraft-plugin/fem-modules`](../solidcraft-plugin/fem-modules))
 declares the capabilities `commands@0.2` and `ui@0.1`, the command group `file`,
 one folder grant `fem-studies` (read and write), and the single app command
-`file.export_step`. Its eight entries are placed in one **FEM** ribbon group on
-the Model tab; SolidCraft draws the buttons, the input dialog and the plugin
-badge, and ships no plugin UI code. It also declares one host-drawn
-**Simulation** panel in the right dock (`fem-simulation`, UI version 1): a
-toolbar with one button per module, the study file names and a status line. The
-manifest's `runtime.ui` declarations are what the approval screen shows;
-`ui-provider.describe` returns the same data and the host refuses a mismatch.
+`file.export_step`. Its entries are placed on the Model tab in the workbench's
+own category groups - **Structures**, **Thermal**, **Fluids**,
+**Electromagnetics**, **Acoustics**, **Multiphysics**, **Optimization** - plus
+`create-study`, the panel's single action, which takes a `module` and runs it.
+SolidCraft draws the buttons, the input dialog and the plugin badge, and ships
+no plugin UI code.
+
+It also declares one host-drawn **Simulation** panel in the right dock
+(`fem-simulation`, UI version 1): a tab per category with a one-line
+description, the module buttons and a status badge; a **Study** tab with a form
+(module, study name), a **Create study** button, the file convention and an
+empty state; a **Results** tab with an empty state and a `planned` badge; and a
+status line. The manifest's `runtime.ui` declarations are what the approval
+screen shows; `ui-provider.describe` returns the same data and the host refuses
+a mismatch.
+
+The panel speaks the workbench's language, not a new one: the module and
+category names and the `prototype` / `planned` statuses come from
+`fem::module_catalog` (`include/fem/modules/module_catalog.h`), and the Study
+form's fields are the same `module` and `study_name` inputs the entries take.
 
 A plugin entry's effect is `edit` (the default) because writing files is an
 external change; a `read` entry may not call `files.write-file` at all.
@@ -175,8 +188,9 @@ small, because the sandbox gives it no way to do more:
 - It cannot wait for or display solver results (one-shot invocation, no
   background execution; the panel/listener capabilities are for UI updates,
   not for starting jobs). The Simulation panel is static for the same reason:
-  it lists the modules and their file convention, but a call cannot observe a
-  running solve.
+  it lists the modules with their status and file convention, but a call
+  cannot observe a running solve, so its status line names the output path
+  convention instead of live job state.
 - It cannot read the results back into the design without another command
   surface (importing a mesh or field would be a separate plugin with `file`
   grants, and SolidCraft's plugin surface has no viewport overlay for fields).
@@ -203,10 +217,11 @@ need one of:
    external controller rather than buttons inside the app.
 
 What does *not* need a fork: a host-drawn **Simulation panel** (`ui@0.1`) that
-lists studies and shows their status, and the menu/ribbon entries this package
+lists modules and their status, and the menu/ribbon entries this package
 already provides. Those are plugin capabilities; starting the solver is not.
-This package now declares that panel (`fem-simulation`): the host draws it and
-its module buttons run the same entries as the ribbon.
+This package declares that panel (`fem-simulation`): the host draws it, its
+module buttons run the same entries as the ribbon, and its Study form runs
+`create-study`.
 
 ## Validation
 
@@ -216,18 +231,19 @@ The package was checked and tested with the SolidCraft CLI 0.57.0:
 $ solidcraft-cli plugin check fem-modules
 fem-modules 0.1.0 (command plugin): no problems
 entry   fem-modules.static-structural (command; fields: boundary_conditions, material, material_properties, mesh_path, solver_parameters, study_name)
-... (one line per entry)
+... (one line per entry, including create-study with module)
 
 $ solidcraft-cli plugin test fem-modules
-pass  acoustics, 224 ms
-pass  cfd, 40 ms
-pass  electromagnetics, 40 ms
-pass  modal, 40 ms
-pass  multiphysics, 38 ms
-pass  optimization, 39 ms
-pass  static-structural, 39 ms
-pass  thermal, 38 ms
-fem-modules 0.1.0: 8 passed, 0 failed, 0 skipped
+pass  acoustics, 318 ms
+pass  cfd, 78 ms
+pass  create-study, 71 ms
+pass  electromagnetics, 74 ms
+pass  modal, 88 ms
+pass  multiphysics, 68 ms
+pass  optimization, 82 ms
+pass  static-structural, 81 ms
+pass  thermal, 72 ms
+fem-modules 0.1.0: 9 passed, 0 failed, 0 skipped
 ```
 
 `plugin check` validates the manifest, permissions, limits and the component's
@@ -243,9 +259,11 @@ Known limits of this integration:
 - The plugin exports STEP only; the sidecar does the meshing. A study that
   needs a hand-made mesh can pass its relative path in `mesh_path`.
 - The plugin's fields are free-text parameter maps, not a typed per-module
-  form; the Simulation panel lists the modules but does not edit their inputs.
+  form; the Study form carries only the module and the study name.
 - The panel is static: the runtime gives a plugin no solver process to watch,
   so it shows the file convention and a ready status, not live job state.
+- The panel's form fields run `create-study` through the host's panel action;
+  the plugin keeps no state between calls, so each action is a fresh study.
 - The manifest schema of SolidCraft 0.57.0 accepts `initially_visible` and a
   `controls` widget, but the runtime `ui` interface it executes is the older
   four-field `panel-spec` with a `progress` widget. Declaring the newer shape

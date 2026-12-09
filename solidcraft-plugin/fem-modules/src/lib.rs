@@ -1,6 +1,8 @@
 //! SolidCraft plugin that hands a FEM study to the sidecar solver.
 //!
-//! Each manifest entry is one simulation module. Running an entry:
+//! Each manifest entry is one simulation module, except `create-study`, the
+//! Simulation panel's single action, which runs the module named by its
+//! `module` input. Running an entry:
 //!
 //! 1. exports the open design as STEP into the granted `fem-studies` folder
 //!    with the app command `file.export_step`;
@@ -30,9 +32,15 @@ use study::Study;
 /// Folder grant the manifest requests; the user picks its folder at install.
 const GRANT: &str = "fem-studies";
 
-/// One simulation module: its manifest entry and the defaults of its study.
+/// The one entry that is not a module: the Simulation panel's Create study
+/// action. It takes `module` and runs that module's entry.
+const CREATE_STUDY: &str = "create-study";
+
+/// One simulation module: its manifest entry, the name the workbench shows,
+/// the module id in the study document, and the defaults of its study.
 struct ModuleSpec {
     entry: &'static str,
+    label: &'static str,
     module: &'static str,
     material: &'static str,
     material_properties: &'static str,
@@ -43,6 +51,7 @@ struct ModuleSpec {
 const MODULES: &[ModuleSpec] = &[
     ModuleSpec {
         entry: "static-structural",
+        label: "Static structural",
         module: "static_structural",
         material: "steel",
         material_properties: "E=210 GPa; nu=0.3; rho=7850 kg/m3",
@@ -51,6 +60,7 @@ const MODULES: &[ModuleSpec] = &[
     },
     ModuleSpec {
         entry: "modal",
+        label: "Modal",
         module: "modal",
         material: "steel",
         material_properties: "E=210 GPa; nu=0.3; rho=7850 kg/m3",
@@ -59,6 +69,7 @@ const MODULES: &[ModuleSpec] = &[
     },
     ModuleSpec {
         entry: "thermal",
+        label: "Thermal",
         module: "thermal",
         material: "steel",
         material_properties: "k=45 W/(m K); rho=7850 kg/m3; cp=470 J/(kg K)",
@@ -67,6 +78,7 @@ const MODULES: &[ModuleSpec] = &[
     },
     ModuleSpec {
         entry: "acoustics",
+        label: "Acoustics",
         module: "acoustics",
         material: "air",
         material_properties: "rho=1.204 kg/m3; c=343 m/s",
@@ -75,6 +87,7 @@ const MODULES: &[ModuleSpec] = &[
     },
     ModuleSpec {
         entry: "electromagnetics",
+        label: "Electromagnetics",
         module: "electromagnetics",
         material: "copper",
         material_properties: "sigma=5.96e7 S/m; mu_r=1",
@@ -83,6 +96,7 @@ const MODULES: &[ModuleSpec] = &[
     },
     ModuleSpec {
         entry: "cfd",
+        label: "Fluid dynamics",
         module: "cfd",
         material: "air",
         material_properties: "rho=1.204 kg/m3; mu=1.81e-5 Pa s",
@@ -91,6 +105,7 @@ const MODULES: &[ModuleSpec] = &[
     },
     ModuleSpec {
         entry: "multiphysics",
+        label: "Multiphysics",
         module: "multiphysics",
         material: "steel",
         material_properties: "E=210 GPa; nu=0.3; rho=7850 kg/m3; k=45 W/(m K)",
@@ -99,6 +114,7 @@ const MODULES: &[ModuleSpec] = &[
     },
     ModuleSpec {
         entry: "optimization",
+        label: "Optimization",
         module: "optimization",
         material: "steel",
         material_properties: "E=210 GPa; nu=0.3",
@@ -111,14 +127,30 @@ fn module_for(entry: &str) -> Option<&'static ModuleSpec> {
     MODULES.iter().find(|spec| spec.entry == entry)
 }
 
-/// One optional string parameter; a present non-string member is refused.
+/// Resolve the `module` input by manifest entry or by the workbench name, so
+/// the panel's choice field and a script can both name it.
+fn module_named(name: &str) -> Option<&'static ModuleSpec> {
+    MODULES.iter().find(|spec| {
+        spec.entry.eq_ignore_ascii_case(name) || spec.label.eq_ignore_ascii_case(name)
+    })
+}
+
+/// One optional non-empty string parameter; a present non-string member is
+/// refused, and an empty string means "not given", so a cleared dialog field
+/// falls back to the default instead of failing.
 fn string_param(params: &json::Json, key: &str) -> Result<Option<String>, PluginError> {
     match params.get(key) {
         None => Ok(None),
         Some(value) => value
             .as_str()
-            .map(|text| Some(String::from(text)))
-            .ok_or_else(|| PluginError::invalid_input(key, "must be a string")),
+            .map(|text| {
+                if text.is_empty() {
+                    None
+                } else {
+                    Some(String::from(text))
+                }
+            })
+            .ok_or_else(|| PluginError::invalid_input(key, "must be text (put it in quotes)")),
     }
 }
 
@@ -137,7 +169,7 @@ fn sanitise(name: &str) -> Result<String, PluginError> {
     } else {
         Err(PluginError::invalid_input(
             "study_name",
-            "use 1 to 64 letters, digits, '-', '_' or '.', not starting with '.'",
+            "The study name must be 1 to 64 characters: letters, digits, '-', '_' or '.', and it cannot start with '.'.",
         ))
     }
 }
@@ -153,14 +185,14 @@ fn parse_pairs(text: &str, field: &str) -> Result<BTreeMap<String, String>, Plug
         let Some((name, value)) = part.split_once('=') else {
             return Err(PluginError::invalid_input(
                 field,
-                format!("'{part}' is not name=value"),
+                format!("'{part}' has no '=': write name=value, for example fixed=all"),
             ));
         };
         let (name, value) = (name.trim(), value.trim());
         if name.is_empty() || value.is_empty() {
             return Err(PluginError::invalid_input(
                 field,
-                format!("'{part}' has an empty name or value"),
+                format!("'{part}' is missing a name or a value: write name=value"),
             ));
         }
         entries.insert(String::from(name), String::from(value));
@@ -170,11 +202,31 @@ fn parse_pairs(text: &str, field: &str) -> Result<BTreeMap<String, String>, Plug
 
 /// The work of one entry: export STEP, then write the study document.
 fn run(entry: &str, params_text: &str) -> Result<String, PluginError> {
-    let spec = module_for(entry)
-        .ok_or_else(|| PluginError::invalid_input("entry", format!("unknown entry '{entry}'")))?;
+    let params = json::parse(params_text)
+        .map_err(|reason| PluginError::invalid_input("params", format!("not valid JSON: {reason}")))?;
 
-    let params =
-        json::parse(params_text).map_err(|reason| PluginError::invalid_input("params", reason))?;
+    // `create-study` is the panel's single action: it names its module instead
+    // of being one. Every other entry is one module.
+    let spec = if entry == CREATE_STUDY {
+        let name = string_param(&params, "module")?
+            .unwrap_or_else(|| String::from("static-structural"));
+        module_named(&name).ok_or_else(|| {
+            PluginError::invalid_input(
+                "module",
+                format!(
+                    "'{name}' is not a simulation module: choose static-structural, modal, thermal, cfd, \
+                     electromagnetics, acoustics, multiphysics or optimization"
+                ),
+            )
+        })?
+    } else {
+        module_for(entry).ok_or_else(|| {
+            PluginError::invalid_input(
+                "entry",
+                format!("'{entry}' is not a command of this plugin"),
+            )
+        })?
+    };
 
     let study_name =
         string_param(&params, "study_name")?.unwrap_or_else(|| String::from(spec.entry));
@@ -187,9 +239,8 @@ fn run(entry: &str, params_text: &str) -> Result<String, PluginError> {
         .unwrap_or_else(|| String::from(spec.boundary_conditions));
     let solver_parameters = string_param(&params, "solver_parameters")?
         .unwrap_or_else(|| String::from(spec.solver_parameters));
-    let mesh_path = string_param(&params, "mesh_path")?
-        .filter(|path| !path.is_empty())
-        .unwrap_or_else(|| format!("{stem}.msh"));
+    let mesh_path =
+        string_param(&params, "mesh_path")?.unwrap_or_else(|| format!("{stem}.msh"));
 
     let mut materials = BTreeMap::new();
     materials.insert(material, material_properties);
