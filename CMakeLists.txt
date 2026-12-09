@@ -225,6 +225,14 @@ if(FEM_WITH_DEALII)
         PROPERTIES LABELS "structural" TIMEOUT 600
       )
 
+      add_executable(test_contact_two_body tests/test_contact_two_body.cc)
+      target_link_libraries(test_contact_two_body fem_solvers)
+      deal_ii_setup_target(test_contact_two_body)
+      add_test(NAME solvers.contact_two_body COMMAND test_contact_two_body)
+      set_tests_properties(solvers.contact_two_body
+        PROPERTIES LABELS "structural" TIMEOUT 600
+      )
+
       add_executable(test_local_fem_service tests/test_local_fem_service.cc)
       target_link_libraries(test_local_fem_service fem_ui_local_service)
       target_compile_definitions(test_local_fem_service PRIVATE
