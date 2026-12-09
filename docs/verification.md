@@ -264,6 +264,19 @@ compared with the serial `HeatTransfer` backend (temperature L2 norm, rel <=
 1e-5) and with itself on `MPI_COMM_SELF` (1 vs N ranks, rel <= 1e-8); the PVTU
 record and its pieces are checked for the temperature field.
 
+`solvers.mpi_modal` (label `mpi`, `mpiexec -n 2`) covers HPC-MPI-01/02 and
+HPC-IO-01 for free-vibration analysis on the plate fixture with all six
+boundaries clamped (degree 2). The test compares the first three natural
+frequencies of `ParallelModalAnalysis` with the serial `ModalAnalysis` backend
+(rel <= 1e-6) and with a 1-rank solve on `MPI_COMM_SELF` (1 vs N ranks,
+rel <= 1e-5); the PVTU records and their pieces are checked for the
+displacement and frequency fields. Fifteen modes are requested because the
+clamped plate has a dense low spectrum and SLEPc sizes its Krylov basis from
+the number of requested modes. Stiffness and mass are assembled as PETSc MPI
+matrices, the fixed dofs are eliminated, and the free block is solved with
+SLEPc Krylov-Schur around a shift-invert transformation at zero (inner
+solves: PETSc's direct LU, MUMPS or SuperLU_DIST on several ranks).
+
 No extra `mpiexec` flags are needed for 2 ranks in the deal.II container
 (OpenMPI, 4 slots): the CTest command is plain `mpiexec -n 2`. Pass
 `--oversubscribe` when asking for more ranks than slots (for example `-n 8` on
