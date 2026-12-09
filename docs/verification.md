@@ -295,6 +295,24 @@ wall dofs are eliminated, and the free block is solved with SLEPc Krylov-Schur
 around a shift-invert transformation at zero (inner solves: PETSc's direct
 LU, MUMPS or SuperLU_DIST on several ranks).
 
+`solvers.mpi_maxwell` (label `mpi;electromagnetics`, `mpiexec -n 2`) covers
+HPC-MPI-01/02 and HPC-IO-01 for the 2D TM waveguide eigenproblem
+(`-Delta E_z = k_c^2 E_z`, PEC walls) on a generated 40 x 20 quad mesh of the
+rectangular guide `a x b = 1 x 0.5`. `ParallelMaxwell` is compared with the
+serial `Maxwell` backend (first cutoff wavenumbers `k_c^2`, rel <= 1e-6), with
+the analytical TM11 value `k_c^2 = pi^2 (1/a^2 + 1/b^2)` (rel <= 1%, the P1
+discretization error of the serial test), and with itself on `MPI_COMM_SELF`
+(1 vs N ranks, rel <= 1e-5); the PVTU records and their pieces are checked for
+the `E_z_mode_<k>` and `cutoff_frequency_Hz` fields, the global normalization
+`max |E_z| = 1` and `E_z = 0` on the PEC walls. Stiffness and mass are
+assembled as PETSc MPI matrices, the wall dofs are eliminated, and the free
+block is solved with SLEPc Krylov-Schur around a shift-invert transformation
+at zero (inner solves: PETSc's direct LU, MUMPS or SuperLU_DIST on several
+ranks). `eps_r`/`mu_r` enter only the cutoff frequency
+`f_c = c k_c / (2 pi)` with `c = 1/sqrt(eps_0 eps_r mu_0 mu_r)`; the test also
+checks that the wavenumbers are material-independent and the frequencies
+scale by `1/sqrt(eps_r mu_r)`.
+
 `solvers.mpi_stokes` (label `mpi`, `mpiexec -n 2`) covers HPC-MPI-01/02 and
 HPC-IO-01 for incompressible flow on the Poiseuille channel benchmark of
 `tests/test_stokes.cc` (body-force-driven channel, no-slip walls, parabolic

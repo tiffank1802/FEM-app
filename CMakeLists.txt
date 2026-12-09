@@ -248,6 +248,23 @@ if(FEM_WITH_DEALII)
           PROPERTIES LABELS "mpi" TIMEOUT 900
         )
 
+        # MPI-parallel Maxwell TM waveguide eigensolver on a rectangular PEC
+        # guide. Runs with 2 ranks and compares the first cutoff k_c^2 with the
+        # serial Maxwell backend and the analytical TM11 value, plus 1-rank vs
+        # 2-rank independence. See tests/test_mpi_maxwell.cc.
+        add_executable(test_mpi_maxwell tests/test_mpi_maxwell.cc)
+        target_link_libraries(test_mpi_maxwell fem_solvers)
+        deal_ii_setup_target(test_mpi_maxwell)
+        add_test(NAME solvers.mpi_maxwell
+          COMMAND ${DEAL_II_MPIEXEC} ${DEAL_II_MPIEXEC_NUMPROC_FLAG} 2
+                  ${DEAL_II_MPIEXEC_PREFLAGS}
+                  $<TARGET_FILE:test_mpi_maxwell>
+                  ${DEAL_II_MPIEXEC_POSTFLAGS}
+        )
+        set_tests_properties(solvers.mpi_maxwell
+          PROPERTIES LABELS "mpi;electromagnetics" TIMEOUT 900
+        )
+
         # MPI-parallel Stokes on the Poiseuille channel benchmark of the
         # serial test. Runs with 2 ranks and checks the velocity L2 error
         # against the exact profile, agreement with the serial Stokes
