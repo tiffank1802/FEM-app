@@ -1,0 +1,10 @@
+{
+  "entry": "create-study",
+  "description": "Creates the study of the module named in the parameters, by its display name.",
+  "design": "box.sc",
+  "params": {"module": "Thermal", "study_name": "create-study"},
+  "expect": {
+    "reply": {"result": {"module": "thermal", "status": "queued-for-fem-sidecar", "step": "create-study.step", "study": "create-study.study.json", "mesh": "create-study.msh"}},
+    "files": ["fem-studies/create-study.study.json"]
+  }
+}

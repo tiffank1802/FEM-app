@@ -12,14 +12,16 @@
         "effect": "edit",
         "input_schema": {
           "type": "object",
+          "title": "Static structural study",
+          "description": "Stress and displacement under fixed supports and loads: exports the design as STEP and writes a static structural study for the FEM sidecar.",
           "x-solidcraft-field-order": "declared",
           "properties": {
-            "study_name": {"type": "string", "title": "Study name", "default": "static-structural", "description": "Stem of the STEP and study files in the granted folder."},
-            "material": {"type": "string", "title": "Material", "default": "steel"},
-            "material_properties": {"type": "string", "title": "Material properties", "default": "E=210 GPa; nu=0.3; rho=7850 kg/m3"},
-            "boundary_conditions": {"type": "string", "title": "Boundary conditions", "default": "fixed=all"},
-            "solver_parameters": {"type": "string", "title": "Solver parameters", "default": "backend=dealii; linear_solver=direct; tolerance=1e-8"},
-            "mesh_path": {"type": "string", "title": "Mesh path", "default": "", "description": "Optional mesh file relative to the study. The sidecar meshes the STEP when empty."}
+            "study_name": {"type": "string", "title": "Study name", "default": "static-structural", "description": "Names the STEP and study files in the granted folder: 1-64 letters, digits, '-', '_' or '.'."},
+            "material": {"type": "string", "title": "Material", "default": "steel", "description": "Material name recorded in the study, such as steel."},
+            "material_properties": {"type": "string", "title": "Material properties", "default": "E=210 GPa; nu=0.3; rho=7850 kg/m3", "description": "Semicolon-separated name=value pairs, for example E=210 GPa; nu=0.3."},
+            "boundary_conditions": {"type": "string", "title": "Boundary conditions", "default": "fixed=all", "description": "Semicolon-separated name=value pairs the solver reads, for example fixed=all; load=top."},
+            "solver_parameters": {"type": "string", "title": "Solver parameters", "default": "backend=dealii; linear_solver=direct; tolerance=1e-8", "description": "Semicolon-separated name=value pairs for the solver, for example backend=dealii; tolerance=1e-8."},
+            "mesh_path": {"type": "string", "title": "Mesh file", "default": "", "description": "Optional mesh file, relative to the study. Leave empty to mesh the exported STEP."}
           }
         }
       },
@@ -28,14 +30,16 @@
         "effect": "edit",
         "input_schema": {
           "type": "object",
+          "title": "Modal study",
+          "description": "Natural frequencies and mode shapes of the design: exports the design as STEP and writes a modal study for the FEM sidecar.",
           "x-solidcraft-field-order": "declared",
           "properties": {
-            "study_name": {"type": "string", "title": "Study name", "default": "modal", "description": "Stem of the STEP and study files in the granted folder."},
-            "material": {"type": "string", "title": "Material", "default": "steel"},
-            "material_properties": {"type": "string", "title": "Material properties", "default": "E=210 GPa; nu=0.3; rho=7850 kg/m3"},
-            "boundary_conditions": {"type": "string", "title": "Boundary conditions", "default": "fixed=all"},
-            "solver_parameters": {"type": "string", "title": "Solver parameters", "default": "backend=dealii; modes=10; tolerance=1e-8"},
-            "mesh_path": {"type": "string", "title": "Mesh path", "default": "", "description": "Optional mesh file relative to the study. The sidecar meshes the STEP when empty."}
+            "study_name": {"type": "string", "title": "Study name", "default": "modal", "description": "Names the STEP and study files in the granted folder: 1-64 letters, digits, '-', '_' or '.'."},
+            "material": {"type": "string", "title": "Material", "default": "steel", "description": "Material name recorded in the study, such as steel."},
+            "material_properties": {"type": "string", "title": "Material properties", "default": "E=210 GPa; nu=0.3; rho=7850 kg/m3", "description": "Semicolon-separated name=value pairs, for example E=210 GPa; nu=0.3."},
+            "boundary_conditions": {"type": "string", "title": "Boundary conditions", "default": "fixed=all", "description": "Semicolon-separated name=value pairs the solver reads, for example fixed=all."},
+            "solver_parameters": {"type": "string", "title": "Solver parameters", "default": "backend=dealii; modes=10; tolerance=1e-8", "description": "Semicolon-separated name=value pairs for the solver, for example modes=10; tolerance=1e-8."},
+            "mesh_path": {"type": "string", "title": "Mesh file", "default": "", "description": "Optional mesh file, relative to the study. Leave empty to mesh the exported STEP."}
           }
         }
       },
@@ -44,46 +48,16 @@
         "effect": "edit",
         "input_schema": {
           "type": "object",
+          "title": "Thermal study",
+          "description": "Steady or transient temperature field: exports the design as STEP and writes a thermal study for the FEM sidecar.",
           "x-solidcraft-field-order": "declared",
           "properties": {
-            "study_name": {"type": "string", "title": "Study name", "default": "thermal", "description": "Stem of the STEP and study files in the granted folder."},
-            "material": {"type": "string", "title": "Material", "default": "steel"},
-            "material_properties": {"type": "string", "title": "Material properties", "default": "k=45 W/(m K); rho=7850 kg/m3; cp=470 J/(kg K)"},
-            "boundary_conditions": {"type": "string", "title": "Boundary conditions", "default": "temperature=20 degC"},
-            "solver_parameters": {"type": "string", "title": "Solver parameters", "default": "backend=dealii; analysis=steady"},
-            "mesh_path": {"type": "string", "title": "Mesh path", "default": "", "description": "Optional mesh file relative to the study. The sidecar meshes the STEP when empty."}
-          }
-        }
-      },
-      {
-        "name": "acoustics",
-        "effect": "edit",
-        "input_schema": {
-          "type": "object",
-          "x-solidcraft-field-order": "declared",
-          "properties": {
-            "study_name": {"type": "string", "title": "Study name", "default": "acoustics", "description": "Stem of the STEP and study files in the granted folder."},
-            "material": {"type": "string", "title": "Material", "default": "air"},
-            "material_properties": {"type": "string", "title": "Material properties", "default": "rho=1.204 kg/m3; c=343 m/s"},
-            "boundary_conditions": {"type": "string", "title": "Boundary conditions", "default": "radiation=open"},
-            "solver_parameters": {"type": "string", "title": "Solver parameters", "default": "backend=dealii; frequency=1000 Hz"},
-            "mesh_path": {"type": "string", "title": "Mesh path", "default": "", "description": "Optional mesh file relative to the study. The sidecar meshes the STEP when empty."}
-          }
-        }
-      },
-      {
-        "name": "electromagnetics",
-        "effect": "edit",
-        "input_schema": {
-          "type": "object",
-          "x-solidcraft-field-order": "declared",
-          "properties": {
-            "study_name": {"type": "string", "title": "Study name", "default": "electromagnetics", "description": "Stem of the STEP and study files in the granted folder."},
-            "material": {"type": "string", "title": "Material", "default": "copper"},
-            "material_properties": {"type": "string", "title": "Material properties", "default": "sigma=5.96e7 S/m; mu_r=1"},
-            "boundary_conditions": {"type": "string", "title": "Boundary conditions", "default": "current=1 A"},
-            "solver_parameters": {"type": "string", "title": "Solver parameters", "default": "formulation=A; frequency=50 Hz"},
-            "mesh_path": {"type": "string", "title": "Mesh path", "default": "", "description": "Optional mesh file relative to the study. The sidecar meshes the STEP when empty."}
+            "study_name": {"type": "string", "title": "Study name", "default": "thermal", "description": "Names the STEP and study files in the granted folder: 1-64 letters, digits, '-', '_' or '.'."},
+            "material": {"type": "string", "title": "Material", "default": "steel", "description": "Material name recorded in the study, such as steel."},
+            "material_properties": {"type": "string", "title": "Material properties", "default": "k=45 W/(m K); rho=7850 kg/m3; cp=470 J/(kg K)", "description": "Semicolon-separated name=value pairs, for example k=45 W/(m K); rho=7850 kg/m3."},
+            "boundary_conditions": {"type": "string", "title": "Boundary conditions", "default": "temperature=20 degC", "description": "Semicolon-separated name=value pairs the solver reads, for example temperature=20 degC."},
+            "solver_parameters": {"type": "string", "title": "Solver parameters", "default": "backend=dealii; analysis=steady", "description": "Semicolon-separated name=value pairs for the solver, for example analysis=steady."},
+            "mesh_path": {"type": "string", "title": "Mesh file", "default": "", "description": "Optional mesh file, relative to the study. Leave empty to mesh the exported STEP."}
           }
         }
       },
@@ -92,14 +66,52 @@
         "effect": "edit",
         "input_schema": {
           "type": "object",
+          "title": "Fluid dynamics study",
+          "description": "Velocity and pressure of a flow: exports the design as STEP and writes a fluid dynamics study for the FEM sidecar.",
           "x-solidcraft-field-order": "declared",
           "properties": {
-            "study_name": {"type": "string", "title": "Study name", "default": "cfd", "description": "Stem of the STEP and study files in the granted folder."},
-            "material": {"type": "string", "title": "Material", "default": "air"},
-            "material_properties": {"type": "string", "title": "Material properties", "default": "rho=1.204 kg/m3; mu=1.81e-5 Pa s"},
-            "boundary_conditions": {"type": "string", "title": "Boundary conditions", "default": "inlet=1 m/s; outlet=0 Pa"},
-            "solver_parameters": {"type": "string", "title": "Solver parameters", "default": "backend=dealii; solver=stokes"},
-            "mesh_path": {"type": "string", "title": "Mesh path", "default": "", "description": "Optional mesh file relative to the study. The sidecar meshes the STEP when empty."}
+            "study_name": {"type": "string", "title": "Study name", "default": "cfd", "description": "Names the STEP and study files in the granted folder: 1-64 letters, digits, '-', '_' or '.'."},
+            "material": {"type": "string", "title": "Material", "default": "air", "description": "Fluid name recorded in the study, such as air."},
+            "material_properties": {"type": "string", "title": "Fluid properties", "default": "rho=1.204 kg/m3; mu=1.81e-5 Pa s", "description": "Semicolon-separated name=value pairs, for example rho=1.204 kg/m3; mu=1.81e-5 Pa s."},
+            "boundary_conditions": {"type": "string", "title": "Boundary conditions", "default": "inlet=1 m/s; outlet=0 Pa", "description": "Semicolon-separated name=value pairs the solver reads, for example inlet=1 m/s; outlet=0 Pa."},
+            "solver_parameters": {"type": "string", "title": "Solver parameters", "default": "backend=dealii; solver=stokes", "description": "Semicolon-separated name=value pairs for the solver, for example solver=stokes."},
+            "mesh_path": {"type": "string", "title": "Mesh file", "default": "", "description": "Optional mesh file, relative to the study. Leave empty to mesh the exported STEP."}
+          }
+        }
+      },
+      {
+        "name": "electromagnetics",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "title": "Electromagnetics study",
+          "description": "Magnetic field from currents and materials: exports the design as STEP and writes an electromagnetics study for the FEM sidecar.",
+          "x-solidcraft-field-order": "declared",
+          "properties": {
+            "study_name": {"type": "string", "title": "Study name", "default": "electromagnetics", "description": "Names the STEP and study files in the granted folder: 1-64 letters, digits, '-', '_' or '.'."},
+            "material": {"type": "string", "title": "Material", "default": "copper", "description": "Conductor name recorded in the study, such as copper."},
+            "material_properties": {"type": "string", "title": "Material properties", "default": "sigma=5.96e7 S/m; mu_r=1", "description": "Semicolon-separated name=value pairs, for example sigma=5.96e7 S/m; mu_r=1."},
+            "boundary_conditions": {"type": "string", "title": "Boundary conditions", "default": "current=1 A", "description": "Semicolon-separated name=value pairs the solver reads, for example current=1 A."},
+            "solver_parameters": {"type": "string", "title": "Solver parameters", "default": "formulation=A; frequency=50 Hz", "description": "Semicolon-separated name=value pairs for the solver, for example formulation=A; frequency=50 Hz."},
+            "mesh_path": {"type": "string", "title": "Mesh file", "default": "", "description": "Optional mesh file, relative to the study. Leave empty to mesh the exported STEP."}
+          }
+        }
+      },
+      {
+        "name": "acoustics",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "title": "Acoustics study",
+          "description": "Sound pressure and radiation in a medium: exports the design as STEP and writes an acoustics study for the FEM sidecar.",
+          "x-solidcraft-field-order": "declared",
+          "properties": {
+            "study_name": {"type": "string", "title": "Study name", "default": "acoustics", "description": "Names the STEP and study files in the granted folder: 1-64 letters, digits, '-', '_' or '.'."},
+            "material": {"type": "string", "title": "Material", "default": "air", "description": "Medium name recorded in the study, such as air."},
+            "material_properties": {"type": "string", "title": "Medium properties", "default": "rho=1.204 kg/m3; c=343 m/s", "description": "Semicolon-separated name=value pairs, for example rho=1.204 kg/m3; c=343 m/s."},
+            "boundary_conditions": {"type": "string", "title": "Boundary conditions", "default": "radiation=open", "description": "Semicolon-separated name=value pairs the solver reads, for example radiation=open."},
+            "solver_parameters": {"type": "string", "title": "Solver parameters", "default": "backend=dealii; frequency=1000 Hz", "description": "Semicolon-separated name=value pairs for the solver, for example frequency=1000 Hz."},
+            "mesh_path": {"type": "string", "title": "Mesh file", "default": "", "description": "Optional mesh file, relative to the study. Leave empty to mesh the exported STEP."}
           }
         }
       },
@@ -108,14 +120,16 @@
         "effect": "edit",
         "input_schema": {
           "type": "object",
+          "title": "Multiphysics study",
+          "description": "Coupled physics, such as thermal-structural: exports the design as STEP and writes a multiphysics study for the FEM sidecar.",
           "x-solidcraft-field-order": "declared",
           "properties": {
-            "study_name": {"type": "string", "title": "Study name", "default": "multiphysics", "description": "Stem of the STEP and study files in the granted folder."},
-            "material": {"type": "string", "title": "Material", "default": "steel"},
-            "material_properties": {"type": "string", "title": "Material properties", "default": "E=210 GPa; nu=0.3; rho=7850 kg/m3; k=45 W/(m K)"},
-            "boundary_conditions": {"type": "string", "title": "Boundary conditions", "default": "fixed=all; temperature=20 degC"},
-            "solver_parameters": {"type": "string", "title": "Solver parameters", "default": "backend=dealii; coupling=partitioned"},
-            "mesh_path": {"type": "string", "title": "Mesh path", "default": "", "description": "Optional mesh file relative to the study. The sidecar meshes the STEP when empty."}
+            "study_name": {"type": "string", "title": "Study name", "default": "multiphysics", "description": "Names the STEP and study files in the granted folder: 1-64 letters, digits, '-', '_' or '.'."},
+            "material": {"type": "string", "title": "Material", "default": "steel", "description": "Material name recorded in the study, such as steel."},
+            "material_properties": {"type": "string", "title": "Material properties", "default": "E=210 GPa; nu=0.3; rho=7850 kg/m3; k=45 W/(m K)", "description": "Semicolon-separated name=value pairs, for example E=210 GPa; k=45 W/(m K)."},
+            "boundary_conditions": {"type": "string", "title": "Boundary conditions", "default": "fixed=all; temperature=20 degC", "description": "Semicolon-separated name=value pairs the solver reads, for example fixed=all; temperature=20 degC."},
+            "solver_parameters": {"type": "string", "title": "Solver parameters", "default": "backend=dealii; coupling=partitioned", "description": "Semicolon-separated name=value pairs for the solver, for example coupling=partitioned."},
+            "mesh_path": {"type": "string", "title": "Mesh file", "default": "", "description": "Optional mesh file, relative to the study. Leave empty to mesh the exported STEP."}
           }
         }
       },
@@ -124,31 +138,67 @@
         "effect": "edit",
         "input_schema": {
           "type": "object",
+          "title": "Optimization study",
+          "description": "Shape or topology from an objective: exports the design as STEP and writes an optimization study for the FEM sidecar.",
           "x-solidcraft-field-order": "declared",
           "properties": {
-            "study_name": {"type": "string", "title": "Study name", "default": "optimization", "description": "Stem of the STEP and study files in the granted folder."},
-            "material": {"type": "string", "title": "Material", "default": "steel"},
-            "material_properties": {"type": "string", "title": "Material properties", "default": "E=210 GPa; nu=0.3"},
-            "boundary_conditions": {"type": "string", "title": "Boundary conditions", "default": "fixed=all; load=top"},
-            "solver_parameters": {"type": "string", "title": "Solver parameters", "default": "objective=compliance; volume_fraction=0.4; iterations=50"},
-            "mesh_path": {"type": "string", "title": "Mesh path", "default": "", "description": "Optional mesh file relative to the study. The sidecar meshes the STEP when empty."}
+            "study_name": {"type": "string", "title": "Study name", "default": "optimization", "description": "Names the STEP and study files in the granted folder: 1-64 letters, digits, '-', '_' or '.'."},
+            "material": {"type": "string", "title": "Material", "default": "steel", "description": "Material name recorded in the study, such as steel."},
+            "material_properties": {"type": "string", "title": "Material properties", "default": "E=210 GPa; nu=0.3", "description": "Semicolon-separated name=value pairs, for example E=210 GPa; nu=0.3."},
+            "boundary_conditions": {"type": "string", "title": "Boundary conditions", "default": "fixed=all; load=top", "description": "Semicolon-separated name=value pairs the solver reads, for example fixed=all; load=top."},
+            "solver_parameters": {"type": "string", "title": "Optimizer parameters", "default": "objective=compliance; volume_fraction=0.4; iterations=50", "description": "Semicolon-separated name=value pairs, for example objective=compliance; volume_fraction=0.4."},
+            "mesh_path": {"type": "string", "title": "Mesh file", "default": "", "description": "Optional mesh file, relative to the study. Leave empty to mesh the exported STEP."}
+          }
+        }
+      },
+      {
+        "name": "create-study",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "title": "Create study",
+          "description": "Creates a study for the module you choose. The Simulation panel's Create study action runs it.",
+          "x-solidcraft-field-order": "declared",
+          "properties": {
+            "module": {"type": "string", "title": "Module", "default": "static-structural", "description": "Module id or name: static-structural, modal, thermal, cfd, electromagnetics, acoustics, multiphysics, optimization, or the matching display name."},
+            "study_name": {"type": "string", "title": "Study name", "default": "", "description": "Names the STEP and study files in the granted folder. Leave empty to use the module's name."},
+            "material": {"type": "string", "title": "Material", "default": "", "description": "Material name recorded in the study. Leave empty to use the module's default."},
+            "material_properties": {"type": "string", "title": "Material properties", "default": "", "description": "Semicolon-separated name=value pairs. Leave empty to use the module's default."},
+            "boundary_conditions": {"type": "string", "title": "Boundary conditions", "default": "", "description": "Semicolon-separated name=value pairs the solver reads. Leave empty to use the module's default."},
+            "solver_parameters": {"type": "string", "title": "Solver parameters", "default": "", "description": "Semicolon-separated name=value pairs for the solver. Leave empty to use the module's default."},
+            "mesh_path": {"type": "string", "title": "Mesh file", "default": "", "description": "Optional mesh file, relative to the study. Leave empty to mesh the exported STEP."}
           }
         }
       }
     ],
     "ribbon_groups": [
       {
-        "label": "FEM",
-        "entries": [
-          "static-structural",
-          "modal",
-          "thermal",
-          "acoustics",
-          "electromagnetics",
-          "cfd",
-          "multiphysics",
-          "optimization"
-        ]
+        "label": "Structures",
+        "entries": ["static-structural", "modal"]
+      },
+      {
+        "label": "Thermal",
+        "entries": ["thermal"]
+      },
+      {
+        "label": "Fluids",
+        "entries": ["cfd"]
+      },
+      {
+        "label": "Electromagnetics",
+        "entries": ["electromagnetics"]
+      },
+      {
+        "label": "Acoustics",
+        "entries": ["acoustics"]
+      },
+      {
+        "label": "Multiphysics",
+        "entries": ["multiphysics"]
+      },
+      {
+        "label": "Optimization",
+        "entries": ["optimization"]
       }
     ],
     "ui": {
@@ -162,19 +212,73 @@
             "root": 0,
             "nodes": [
               {"widget": {"group": [1, 2, 3, 4]}},
-              {"widget": {"text": "FEM modules: 8 study types"}},
+              {"widget": {"text": "FEM Simulation"}},
+              {"widget": {"text": "Prepare a study from the open design. The FEM sidecar solves it in the granted folder."}},
+              {"widget": {"tabs": [
+                {"label": "Structures", "child": 8},
+                {"label": "Thermal", "child": 12},
+                {"label": "Fluids", "child": 16},
+                {"label": "Electromagnetics", "child": 20},
+                {"label": "Acoustics", "child": 24},
+                {"label": "Multiphysics", "child": 28},
+                {"label": "Optimization", "child": 32},
+                {"label": "Study", "child": 38},
+                {"label": "Results", "child": 42}
+              ]}},
+              {"widget": {"text": "Status: ready - studies go to fem-studies/<study>.study.json"}},
+
+              {"widget": {"text": "Stress and displacement under supports and loads."}},
               {"widget": {"toolbar": [
                 {"label": "Static structural", "entry": "static-structural"},
-                {"label": "Modal", "entry": "modal"},
-                {"label": "Thermal", "entry": "thermal"},
-                {"label": "Acoustics", "entry": "acoustics"},
-                {"label": "Electromagnetics", "entry": "electromagnetics"},
-                {"label": "CFD", "entry": "cfd"},
-                {"label": "Multiphysics", "entry": "multiphysics"},
-                {"label": "Optimization", "entry": "optimization"}
+                {"label": "Modal", "entry": "modal"}
               ]}},
-              {"widget": {"text": "Study files: fem-studies/<study>.step and fem-studies/<study>.study.json"}},
-              {"widget": {"text": "Status: ready. The FEM sidecar solves studies in the granted folder."}}
+              {"widget": {"text": "Static structural: prototype - Modal: planned"}},
+              {"widget": {"group": [5, 6, 7]}},
+
+              {"widget": {"text": "Steady or transient temperature field."}},
+              {"widget": {"toolbar": [{"label": "Thermal", "entry": "thermal"}]}},
+              {"widget": {"text": "Thermal: planned"}},
+              {"widget": {"group": [9, 10, 11]}},
+
+              {"widget": {"text": "Velocity and pressure of a flow."}},
+              {"widget": {"toolbar": [{"label": "Fluid dynamics", "entry": "cfd"}]}},
+              {"widget": {"text": "Fluid dynamics: planned"}},
+              {"widget": {"group": [13, 14, 15]}},
+
+              {"widget": {"text": "Magnetic field from currents and materials."}},
+              {"widget": {"toolbar": [{"label": "Electromagnetics", "entry": "electromagnetics"}]}},
+              {"widget": {"text": "Electromagnetics: planned"}},
+              {"widget": {"group": [17, 18, 19]}},
+
+              {"widget": {"text": "Sound pressure and radiation in a medium."}},
+              {"widget": {"toolbar": [{"label": "Acoustics", "entry": "acoustics"}]}},
+              {"widget": {"text": "Acoustics: planned"}},
+              {"widget": {"group": [21, 22, 23]}},
+
+              {"widget": {"text": "Coupled physics, such as thermal-structural."}},
+              {"widget": {"toolbar": [{"label": "Multiphysics", "entry": "multiphysics"}]}},
+              {"widget": {"text": "Multiphysics: planned"}},
+              {"widget": {"group": [25, 26, 27]}},
+
+              {"widget": {"text": "Shape or topology from an objective."}},
+              {"widget": {"toolbar": [{"label": "Optimization", "entry": "optimization"}]}},
+              {"widget": {"text": "Optimization: planned"}},
+              {"widget": {"group": [29, 30, 31]}},
+
+              {"widget": {"text": "Name the study, choose a module, then create it."}},
+              {"widget": {"form": {"bind": "/study", "fields": [
+                {"key": "module", "label": "Module", "kind": "choice", "choices": ["Static structural", "Modal", "Thermal", "Fluid dynamics", "Electromagnetics", "Acoustics", "Multiphysics", "Optimization"], "on_change": "create-study"},
+                {"key": "study_name", "label": "Study name", "kind": "text", "choices": [], "on_change": "create-study"}
+              ]}}},
+              {"widget": {"toolbar": [{"label": "Create study", "entry": "create-study"}]}},
+              {"widget": {"text": "Writes <study>.step and <study>.study.json to the granted folder."}},
+              {"widget": {"empty-state": "No study yet: fill in the fields and press Create study."}},
+              {"widget": {"group": [33, 34, 35, 36, 37]}},
+
+              {"widget": {"text": "The FEM sidecar writes results beside each study."}},
+              {"widget": {"empty-state": "No results yet: solve a study and its output files appear in the granted folder."}},
+              {"widget": {"text": "Results view: planned"}},
+              {"widget": {"group": [39, 40, 41]}}
             ]
           }
         }
