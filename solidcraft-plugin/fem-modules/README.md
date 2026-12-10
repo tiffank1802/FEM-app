@@ -63,9 +63,11 @@ Three read-only entries serve the workspace:
 
 - `workspace-enter` fills the workspace panels (module list, study form,
   results view, messages) from the state saved in the design, when there is
-  one. The host runs it on entering the workspace with `{"workspace":
-  "simulation"}`; a ribbon or panel button may run it too. It is a read entry:
-  it reads the plugin's data with `storage.get` and never writes it.
+  one. The Results panel points at the last queued study's result file when
+  the state names one. The host runs it on entering the workspace with
+  `{"workspace": "simulation"}`; a ribbon or panel button may run it too. It is
+  a read entry: it reads the plugin's data with `storage.get` and never writes
+  it.
 - `workspace-exit` notes the exit and resets the results progress. The host
   runs it on leaving.
 - `refresh-results` reads `<study>.result.json` from the granted folder and
@@ -157,8 +159,10 @@ The manifest also declares one workspace in `runtime.ui.workspaces`, and
 | Hooks | `on_enter`: `workspace-enter`; `on_exit`: `workspace-exit` |
 
 On entering, `workspace-enter` fills the panels: the eight modules in
-catalogue order with their status, the Study form's module and name, the
-results progress and the handoff messages. The panels bind to that data:
+catalogue order with their status, the Study form's module, study name, mesh
+file, material, boundary conditions and solver parameters, the Results panel's
+default view (pointed at the last queued study's result file when the saved
+state names one) and the handoff messages. The panels bind to that data:
 
 - **Modules**: an `item-list` on `/modules`; clicking a row runs
   `create-study` for that module.
@@ -240,7 +244,7 @@ The main document is one JSON object:
 | `mesh_path` | The mesh file of the last study |
 | `material`, `material_properties` | The material and its `name=value` properties |
 | `boundary_conditions`, `solver_parameters` | The solver input, as `name=value` text |
-| `last_result` | The study document of the last queued study; the sidecar's results sit beside it |
+| `last_result` | The study document of the last queued study; the sidecar's results sit beside it, and the Results panel points at its `<study>.result.json` |
 
 Writes go through `storage.get` and then `storage.set` (a new document, an
 older format or a malformed one) or `storage.patch`, an RFC 7396 merge (a
@@ -323,24 +327,28 @@ entry   fem-modules.static-structural (command; fields: boundary_conditions, mat
      fields, workspace-enter / workspace-exit with workspace and
      refresh-results with result_path and study_name)
 $ solidcraft-cli plugin test fem-modules
-pass  acoustics
-pass  cfd
-pass  create-study
-pass  create-study-from-state (create-study)
-pass  create-study-stored (create-study)
-...
-pass  refresh-results
-pass  result-invalid (refresh-results)
-pass  result-refresh (refresh-results)
-...
-pass  workspace-enter
-pass  workspace-enter-malformed (workspace-enter)
-pass  workspace-enter-newer (workspace-enter)
-pass  workspace-enter-older (workspace-enter)
-pass  workspace-enter-roundtrip (workspace-enter)
-pass  workspace-enter-stored (workspace-enter)
-pass  workspace-exit
-fem-modules 0.1.0: all passed, 0 failed, 0 skipped
+pass  acoustics, 397 ms
+pass  cfd, 212 ms
+pass  create-study-from-state (create-study), 236 ms
+pass  create-study-stored (create-study), 148 ms
+pass  create-study, 188 ms
+pass  electromagnetics, 182 ms
+pass  modal, 210 ms
+pass  multiphysics, 161 ms
+pass  optimization, 160 ms
+pass  refresh-results, 154 ms
+pass  result-invalid (refresh-results), 140 ms
+pass  result-refresh (refresh-results), 186 ms
+pass  static-structural, 187 ms
+pass  thermal, 301 ms
+pass  workspace-enter-malformed (workspace-enter), 128 ms
+pass  workspace-enter-newer (workspace-enter), 167 ms
+pass  workspace-enter-older (workspace-enter), 115 ms
+pass  workspace-enter-roundtrip (workspace-enter), 163 ms
+pass  workspace-enter-stored (workspace-enter), 139 ms
+pass  workspace-enter, 148 ms
+pass  workspace-exit, 181 ms
+fem-modules 0.1.0: 21 passed, 0 failed, 0 skipped
 ```
 
 `plugin check` validates the manifest, permissions and the component's WIT
