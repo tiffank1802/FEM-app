@@ -13,7 +13,8 @@
 //!   "material_properties": "E=210 GPa; nu=0.3",
 //!   "boundary_conditions": "fixed=all",
 //!   "solver_parameters": "backend=dealii; tolerance=1e-8",
-//!   "last_result": "static-structural.study.json"
+//!   "last_result": "static-structural.study.json",
+//!   "material_search": "steel"
 //! }
 //! ```
 //!
@@ -45,6 +46,9 @@ pub struct WorkspaceState {
     pub solver_parameters: String,
     /// The study document of the last queued study: the files the sidecar's results sit by.
     pub last_result: String,
+    /// The Materials panel's search text. It is kept so a row click maps to
+    /// the row of the list the user saw, even after the list was filtered.
+    pub material_search: String,
 }
 
 /// How reading the stored state went.
@@ -87,6 +91,7 @@ impl WorkspaceState {
         push_text(&mut out, "boundary_conditions", &self.boundary_conditions);
         push_text(&mut out, "solver_parameters", &self.solver_parameters);
         push_text(&mut out, "last_result", &self.last_result);
+        push_text(&mut out, "material_search", &self.material_search);
         out.push('}');
         out
     }
@@ -125,6 +130,7 @@ fn state_from(document: &Json) -> WorkspaceState {
         boundary_conditions: text(document, "boundary_conditions").unwrap_or_default(),
         solver_parameters: text(document, "solver_parameters").unwrap_or_default(),
         last_result: text(document, "last_result").unwrap_or_default(),
+        material_search: text(document, "material_search").unwrap_or_default(),
     }
 }
 

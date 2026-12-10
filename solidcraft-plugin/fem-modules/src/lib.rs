@@ -20,6 +20,7 @@ extern crate alloc;
 
 mod host;
 mod json;
+mod materials;
 mod result;
 mod state;
 mod study;
@@ -43,6 +44,11 @@ const CREATE_STUDY: &str = "create-study";
 const WORKSPACE_ENTER: &str = "workspace-enter";
 const WORKSPACE_EXIT: &str = "workspace-exit";
 const REFRESH_RESULTS: &str = "refresh-results";
+
+/// The material library entries: `materials` filters the embedded library
+/// (and keeps the search), `use-material` fills the Study form from it.
+const LIST_MATERIALS: &str = "materials";
+const USE_MATERIAL: &str = "use-material";
 
 /// One simulation module: its manifest entry, the name the workbench shows,
 /// the module id in the study document, and the defaults of its study.
@@ -297,6 +303,8 @@ fn run(entry: &str, params_text: &str) -> Result<String, PluginError> {
         WORKSPACE_ENTER => return ui::workspace_enter(&workspace_param(&params)?),
         WORKSPACE_EXIT => return ui::workspace_exit(&workspace_param(&params)?),
         REFRESH_RESULTS => return ui::refresh_results(&result_path_param(&params)?),
+        LIST_MATERIALS => return ui::list_materials(&params),
+        USE_MATERIAL => return ui::use_material(&params),
         _ => {}
     }
 
@@ -379,6 +387,10 @@ fn run(entry: &str, params_text: &str) -> Result<String, PluginError> {
         boundary_conditions: boundary_conditions.clone(),
         solver_parameters: solver_parameters.clone(),
         last_result: String::new(),
+        material_search: saved
+            .as_ref()
+            .map(|saved| saved.material_search.clone())
+            .unwrap_or_default(),
     };
 
     let mut materials = BTreeMap::new();
@@ -427,11 +439,13 @@ fn run(entry: &str, params_text: &str) -> Result<String, PluginError> {
     host::progress(1.0, "Study queued for the FEM sidecar");
 
     Ok(format!(
-        "{{\"module\":{},\"status\":\"queued-for-fem-sidecar\",\"step\":{},\"study\":{},\"mesh\":{},\"state\":{}}}",
+        "{{\"module\":{},\"status\":\"queued-for-fem-sidecar\",\"step\":{},\"study\":{},\"mesh\":{},\"material\":{},\"material_properties\":{},\"state\":{}}}",
         json::quoted(spec.module),
         json::quoted(&step_file),
         json::quoted(&study_file),
         json::quoted(&study.mesh_path),
+        json::quoted(&record.material),
+        json::quoted(&record.material_properties),
         json::quoted(state_status),
     ))
 }

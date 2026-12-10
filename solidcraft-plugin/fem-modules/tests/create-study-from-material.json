@@ -1,0 +1,10 @@
+{
+  "entry": "create-study",
+  "description": "A study created after a material selection (box-material.sc) writes the selected material and its properties into the study document.",
+  "design": "box-material.sc",
+  "params": {"study_name": "material-study"},
+  "expect": {
+    "reply": {"result": {"module": "static_structural", "status": "queued-for-fem-sidecar", "step": "material-study.step", "study": "material-study.study.json", "mesh": "material-study.msh", "material": "stainless steel", "material_properties": "E=193000 MPa; nu=0.29; rho=8000 kg/m3", "state": "patched"}},
+    "files": ["fem-studies/material-study.study.json"]
+  }
+}

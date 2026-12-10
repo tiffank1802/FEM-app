@@ -183,6 +183,31 @@
         }
       },
       {
+        "name": "materials",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "title": "Material library",
+          "description": "Filters the embedded material library into the Materials panel and keeps the search in the design's workspace state.",
+          "properties": {
+            "search": {"type": "string", "title": "Search", "default": "", "description": "Text matched against material names and categories, ignoring case. Empty lists every material."}
+          }
+        }
+      },
+      {
+        "name": "use-material",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "title": "Use material",
+          "description": "Fills the Study form's material and material properties from the embedded library and keeps them in the design's workspace state.",
+          "properties": {
+            "material": {"type": "string", "title": "Material", "default": "steel", "description": "Library name, such as steel, aluminium or water."},
+            "module": {"type": "string", "title": "Module", "default": "", "description": "Study module whose property card is written, such as Thermal. Empty keeps the selected module."}
+          }
+        }
+      },
+      {
         "name": "workspace-exit",
         "effect": "read",
         "input_schema": {
@@ -236,6 +261,10 @@
       {
         "label": "Optimization",
         "entries": ["optimization"]
+      },
+      {
+        "label": "Materials",
+        "entries": ["materials", "use-material"]
       }
     ],
     "ui": {
@@ -341,6 +370,29 @@
           }
         },
         {
+          "id": "fem-materials",
+          "title": "Materials",
+          "zones": ["left"],
+          "layout": {
+            "root": 0,
+            "nodes": [
+              {"widget": {"group": [1, 2, 3, 4, 5, 6, 7]}},
+              {"widget": {"text": "Material library"}},
+              {"widget": {"text": "Search by name or category; click a row to fill the Study form with it."}},
+              {"widget": {"form": {"bind": "/materials", "fields": [
+                {"key": "search", "label": "Search", "kind": "text", "choices": [], "on_change": "materials"}
+              ]}}},
+              {"widget": {"item-list": {"bind": "/materials/library", "on_select": "use-material"}}},
+              {"widget": {"toolbar": [
+                {"label": "Use material", "entry": "use-material"},
+                {"label": "Reload library", "entry": "materials"}
+              ]}},
+              {"widget": {"text": "Solids fill E, nu and rho; fluids fill rho and mu; thermal fills k, rho and cp."}},
+              {"widget": {"empty-state": "No material matches the search."}}
+            ]
+          }
+        },
+        {
           "id": "fem-study",
           "title": "Study",
           "zones": ["right"],
@@ -428,9 +480,12 @@
               {"name": "Study", "entries": ["create-study"]},
               {"name": "Results", "entries": ["refresh-results"]},
               {"name": "Workspace", "entries": ["workspace-enter", "workspace-exit"]}
+            ]},
+            {"name": "Materials", "groups": [
+              {"name": "Library", "entries": ["materials", "use-material"]}
             ]}
           ],
-          "panels": [["left", ["fem-modules"]], ["right", ["fem-study", "fem-results"]], ["bottom", ["fem-messages"]]],
+          "panels": [["left", ["fem-modules", "fem-materials"]], ["right", ["fem-study", "fem-results"]], ["bottom", ["fem-messages"]]],
           "builtin_panels": ["browser", "history"],
           "on_enter": "workspace-enter",
           "on_exit": "workspace-exit"

@@ -25,10 +25,10 @@
 //! The panel mirrors the workbench's own Simulation window: modules under
 //! their catalogue category, each with the catalogue status, a Study tab that
 //! names a study and creates it, and a Results tab. The workspace,
-//! `simulation`, places four panels beside the host's: Modules (left), Study
-//! and Results (right) and Messages (bottom). Its enter and exit hooks fill
-//! them through `ui.set-data`. Every string is ASCII and every widget is drawn
-//! by SolidCraft.
+//! `simulation`, places five panels beside the host's: Modules and Materials
+//! (left), Study and Results (right) and Messages (bottom). Its enter and exit
+//! hooks fill them through `ui.set-data`. Every string is ASCII and every
+//! widget is drawn by SolidCraft.
 
 use alloc::format;
 use alloc::string::String;
@@ -36,6 +36,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use crate::host::{self, PluginError};
 use crate::json;
+use crate::materials;
 use crate::result::ResultSummary;
 use crate::state::{self, WorkspaceState};
 use crate::GRANT;
@@ -45,6 +46,7 @@ const PANEL_ID: &str = "fem-simulation";
 const PANEL_TITLE: &str = "Simulation";
 /// The workspace's panels, in declaration order.
 const MODULES_PANEL: &str = "fem-modules";
+const MATERIALS_PANEL: &str = "fem-materials";
 const STUDY_PANEL: &str = "fem-study";
 const RESULTS_PANEL: &str = "fem-results";
 const MESSAGES_PANEL: &str = "fem-messages";
@@ -99,6 +101,9 @@ const CREATE_STUDY: &str = "create-study";
 const WORKSPACE_ENTER: &str = "workspace-enter";
 const WORKSPACE_EXIT: &str = "workspace-exit";
 const REFRESH_RESULTS: &str = "refresh-results";
+/// The material library entries.
+const LIST_MATERIALS: &str = "materials";
+const USE_MATERIAL: &str = "use-material";
 
 /// One module button: the label the host draws, the manifest entry it runs
 /// with that entry's defaults, and the status the workbench catalogue gives it
@@ -293,6 +298,17 @@ const RESULTS_FIELDS: &[FieldSpec] = &[
         on_change: None,
     },
 ];
+
+/// The Materials form: the search text. Its change runs `materials`, which
+/// filters the list and keeps the search in the workspace state, so a row
+/// click can map its index back to the same filtered list.
+const MATERIALS_FIELDS: &[FieldSpec] = &[FieldSpec {
+    key: "search",
+    label: "Search",
+    kind: FIELD_TEXT,
+    choices: &[],
+    on_change: Some(LIST_MATERIALS),
+}];
 
 /// The default result file: the sidecar writes `<study>.result.json` beside
 /// the study, and the Study form starts from `static-structural`.
@@ -718,6 +734,29 @@ fn messages_layout() -> Vec<u8> {
     })
 }
 
+/// Materials (left): the embedded library, filtered by the search field.
+/// Clicking a row fills the Study form; the search is kept in the state so
+/// the row index always means the row the user saw.
+fn materials_layout() -> Vec<u8> {
+    Nodes::new().root(|nodes| {
+        let heading = nodes.text("Material library");
+        let purpose = nodes.text(
+            "Search by name or category; click a row to fill the Study form with it.",
+        );
+        let form = nodes.form("/materials", MATERIALS_FIELDS);
+        let list = nodes.item_list("/materials/library", Some(USE_MATERIAL));
+        let actions = nodes.actions(&[
+            ("Use material", USE_MATERIAL),
+            ("Reload library", LIST_MATERIALS),
+        ]);
+        let note = nodes.text(
+            "Solids fill E, nu and rho; fluids fill rho and mu; thermal fills k, rho and cp.",
+        );
+        let empty = nodes.empty_state("No material matches the search.");
+        vec![heading, purpose, form, list, actions, note, empty]
+    })
+}
+
 /// One panel beyond the original `fem-simulation`: its manifest identity, the
 /// dock zones it may use and its layout.
 struct ExtraPanel {
@@ -729,6 +768,12 @@ struct ExtraPanel {
 
 const EXTRA_PANELS: &[ExtraPanel] = &[
     ExtraPanel { id: MODULES_PANEL, title: "Modules", zones: &[DOCK_LEFT], layout: modules_layout },
+    ExtraPanel {
+        id: MATERIALS_PANEL,
+        title: "Materials",
+        zones: &[DOCK_LEFT],
+        layout: materials_layout,
+    },
     ExtraPanel { id: STUDY_PANEL, title: "Study", zones: &[DOCK_RIGHT], layout: study_layout },
     ExtraPanel {
         id: RESULTS_PANEL,
@@ -790,10 +835,17 @@ const RIBBON: &[RibbonTab] = &[
             RibbonGroup { name: "Workspace", entries: &["workspace-enter", "workspace-exit"] },
         ],
     },
+    RibbonTab {
+        name: "Materials",
+        groups: &[RibbonGroup {
+            name: "Library",
+            entries: &[LIST_MATERIALS, USE_MATERIAL],
+        }],
+    },
 ];
 
 const PLACEMENTS: &[Placement] = &[
-    Placement { zone: DOCK_LEFT, panels: &[MODULES_PANEL] },
+    Placement { zone: DOCK_LEFT, panels: &[MODULES_PANEL, MATERIALS_PANEL] },
     Placement { zone: DOCK_RIGHT, panels: &[STUDY_PANEL, RESULTS_PANEL] },
     Placement { zone: DOCK_BOTTOM, panels: &[MESSAGES_PANEL] },
 ];
@@ -974,6 +1026,9 @@ pub fn workspace_enter(workspace: &str) -> Result<String, PluginError> {
         outputs: &[],
         progress: 0.0,
     })?;
+    // The Materials panel: the search kept in the state, and the list it
+    // filters, so a row click later maps to the same row.
+    show_materials(&saved.material_search, &materials::matching(&saved.material_search))?;
     host::ui_set_data(
         MESSAGES_PANEL,
         &[
@@ -993,11 +1048,13 @@ pub fn workspace_enter(workspace: &str) -> Result<String, PluginError> {
         ],
     )?;
     Ok(format!(
-        "{{\"workspace\":{},\"entered\":true,\"modules\":{index},\"state\":{},\"module\":{},\"study_name\":{}}}",
+        "{{\"workspace\":{},\"entered\":true,\"modules\":{index},\"state\":{},\"module\":{},\"study_name\":{},\"material\":{},\"material_properties\":{}}}",
         json::quoted(workspace),
         json::quoted(status),
         json::quoted(module),
         json::quoted(&study_name),
+        json::quoted(&saved.material),
+        json::quoted(&saved.material_properties),
     ))
 }
 
@@ -1197,6 +1254,11 @@ pub fn saved_state() -> Option<WorkspaceState> {
 /// reported in the Messages panel, never as a failed study. Returns what
 /// happened to the saved document, for the entry's reply.
 pub fn remember_study(saved: &WorkspaceState) -> &'static str {
+    remember(saved)
+}
+
+/// Save the workspace state and report the outcome in the Messages panel.
+fn remember(saved: &WorkspaceState) -> &'static str {
     let (message, status) = match state::save(saved) {
         Ok(state::Saved::Written) => (String::from("Saved the Simulation state in the design."), "written"),
         Ok(state::Saved::Patched) => (String::from("Updated the Simulation state in the design."), "patched"),
@@ -1213,6 +1275,147 @@ pub fn remember_study(saved: &WorkspaceState) -> &'static str {
     status
 }
 
+/// `materials`: filter the embedded library into the Materials panel.
+///
+/// The search text (the `search` input or the form field's change event) is
+/// kept in the workspace state so a later row click maps its index back to the
+/// same filtered list. An empty or absent search lists every material.
+pub fn list_materials(params: &json::Json) -> Result<String, PluginError> {
+    let saved = saved_state();
+    let requested = crate::string_param(params, "search")?.or_else(|| {
+        crate::panel_event(params)
+            .and_then(|event| crate::event_value_for(event, "/materials/search"))
+    });
+    let search = requested
+        .clone()
+        .or_else(|| saved.as_ref().map(|saved| saved.material_search.clone()))
+        .unwrap_or_default();
+    let matches = materials::matching(&search);
+    show_materials(&search, &matches)?;
+    // Only a changed search needs a write; reloading the list leaves the
+    // design alone.
+    let status = match (&requested, &saved) {
+        (None, _) => "unchanged",
+        (Some(_), None) => {
+            let mut record = WorkspaceState::default();
+            record.material_search = search.clone();
+            remember(&record)
+        }
+        (Some(_), Some(saved)) if saved.material_search == search => "unchanged",
+        (Some(_), Some(saved)) => {
+            let mut record = saved.clone();
+            record.material_search = search.clone();
+            remember(&record)
+        }
+    };
+    let names: Vec<String> = matches.iter().map(|material| json::quoted(material.name)).collect();
+    Ok(format!(
+        "{{\"search\":{},\"matches\":{},\"total\":{},\"materials\":[{}],\"state\":{}}}",
+        json::quoted(&search),
+        matches.len(),
+        materials::MATERIALS.len(),
+        names.join(","),
+        json::quoted(status),
+    ))
+}
+
+/// `use-material`: fill the Study form's `material` and `material_properties`
+/// from the embedded library and keep them in the workspace state.
+///
+/// The material comes from the `material` input, a Materials row click, the
+/// saved state or `steel`; the module whose property card is written comes
+/// from the `module` input, the Study form's module field, the saved state or
+/// `static-structural`.
+pub fn use_material(params: &json::Json) -> Result<String, PluginError> {
+    let saved = saved_state().unwrap_or_default();
+    let event = crate::panel_event(params);
+    let row = event.and_then(|event| row_material(event, &saved.material_search));
+    let material_name = match crate::string_param(params, "material")? {
+        Some(name) => name,
+        None => match row {
+            Some(material) => String::from(material.name),
+            None if !saved.material.is_empty() => saved.material.clone(),
+            None => String::from("steel"),
+        },
+    };
+    let material = materials::find(&material_name).ok_or_else(|| {
+        PluginError::invalid_input(
+            "material",
+            format!("'{material_name}' is not in the material library: choose {}", materials::names()),
+        )
+    })?;
+    let module_name = crate::string_param(params, "module")?
+        .or_else(|| event.and_then(|event| crate::event_value_for(event, "/study/module")))
+        .or_else(|| (!saved.module.is_empty()).then(|| saved.module.clone()))
+        .unwrap_or_else(|| String::from("static-structural"));
+    let spec = crate::module_named(&module_name).ok_or_else(|| {
+        PluginError::invalid_input(
+            "module",
+            format!("'{module_name}' is not a simulation module"),
+        )
+    })?;
+    let properties = material.properties(spec.entry);
+    let record = WorkspaceState {
+        module: if saved.module.is_empty() {
+            String::from(spec.entry)
+        } else {
+            saved.module.clone()
+        },
+        study_name: saved.study_name.clone(),
+        mesh_path: saved.mesh_path.clone(),
+        material: String::from(material.name),
+        material_properties: properties.clone(),
+        boundary_conditions: saved.boundary_conditions.clone(),
+        solver_parameters: saved.solver_parameters.clone(),
+        last_result: saved.last_result.clone(),
+        material_search: saved.material_search.clone(),
+    };
+    let status = remember(&record);
+    host::ui_set_data(
+        STUDY_PANEL,
+        &[
+            host::Datum::text("/study/material", material.name),
+            host::Datum::text("/study/material_properties", &properties),
+        ],
+    )?;
+    Ok(format!(
+        "{{\"material\":{},\"category\":{},\"module\":{},\"material_properties\":{},\"state\":{}}}",
+        json::quoted(material.name),
+        json::quoted(material.category),
+        json::quoted(spec.entry),
+        json::quoted(&properties),
+        json::quoted(status),
+    ))
+}
+
+/// The Materials panel's data: the search field and one row per match,
+/// labelled with the material and described by its category and properties.
+fn show_materials(search: &str, matches: &[&materials::Material]) -> Result<(), PluginError> {
+    host::ui_clear_data(MATERIALS_PANEL)?;
+    let mut data = vec![host::Datum::text("/materials/search", search)];
+    for (index, material) in matches.iter().enumerate() {
+        data.push(host::Datum::text(
+            format!("/materials/library/{index}/label"),
+            material.name,
+        ));
+        data.push(host::Datum::text(
+            format!("/materials/library/{index}/status"),
+            material.summary(),
+        ));
+    }
+    host::ui_set_data(MATERIALS_PANEL, &data)
+}
+
+/// The material a Materials row click names: rows are the filtered library,
+/// in library order.
+fn row_material(event: &json::Json, search: &str) -> Option<&'static materials::Material> {
+    if event.get("path")?.as_str()? != "/materials/library" {
+        return None;
+    }
+    let index = event.get("row")?.as_str()?.parse::<usize>().ok()?;
+    materials::matching(search).get(index).copied()
+}
+
 fn panel(area: &mut Area, id: &str, title: &str, zones: &[u8], layout: &[u8]) {
     area.string(id);
     area.string(title);
@@ -1220,7 +1423,7 @@ fn panel(area: &mut Area, id: &str, title: &str, zones: &[u8], layout: &[u8]) {
     area.raw(layout);
 }
 
-/// The `declarations` record: UI version 1, five panels, one workspace.
+/// The `declarations` record: UI version 1, six panels, one workspace.
 pub fn declarations() -> *mut u8 {
     let mut panels = Area::new();
     panel(&mut panels, PANEL_ID, PANEL_TITLE, &[DOCK_RIGHT], &layout().bytes);
