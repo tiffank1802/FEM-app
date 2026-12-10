@@ -36,6 +36,12 @@ const GRANT: &str = "fem-studies";
 /// action. It takes `module` and runs that module's entry.
 const CREATE_STUDY: &str = "create-study";
 
+/// The workspace entries: hooks the host runs on entering and leaving the
+/// Simulation workspace, and the Results panel's reload action.
+const WORKSPACE_ENTER: &str = "workspace-enter";
+const WORKSPACE_EXIT: &str = "workspace-exit";
+const REFRESH_RESULTS: &str = "refresh-results";
+
 /// One simulation module: its manifest entry, the name the workbench shows,
 /// the module id in the study document, and the defaults of its study.
 struct ModuleSpec {
@@ -154,6 +160,43 @@ fn string_param(params: &json::Json, key: &str) -> Result<Option<String>, Plugin
     }
 }
 
+/// The panel event the host wraps around an entry run from a widget:
+/// `{"approval": ..., "params": <ui-event>, "ui_event": <ui-event>}`.
+fn panel_event(params: &json::Json) -> Option<&json::Json> {
+    params.get("ui_event").or_else(|| params.get("params"))
+}
+
+/// The text a `value` variant carries in the event JSON (`{"text": "..."}`).
+fn event_text(event: &json::Json) -> Option<String> {
+    let members = event.get("value")?.as_object()?;
+    members.get("text")?.as_str().map(String::from)
+}
+
+/// The text of an event for `path`, when it is the one that changed.
+fn event_value_for(event: &json::Json, path: &str) -> Option<String> {
+    if event.get("path")?.as_str()? != path {
+        return None;
+    }
+    event_text(event)
+}
+
+/// The module a Modules list row names: rows are the catalogue order.
+fn event_row_module(event: &json::Json) -> Option<&'static ModuleSpec> {
+    if event.get("path")?.as_str()? != "/modules" {
+        return None;
+    }
+    let index = event.get("row")?.as_str()?.parse::<usize>().ok()?;
+    MODULES.get(index)
+}
+
+/// The workspace a hook was called for: the host passes it as
+/// `{"workspace": id}`; a ribbon press passes the event instead.
+fn workspace_param(params: &json::Json) -> Result<String, PluginError> {
+    Ok(string_param(params, "workspace")?
+        .or_else(|| panel_event(params).and_then(event_text))
+        .unwrap_or_else(|| String::from(ui::WORKSPACE_ID)))
+}
+
 /// A study name safe as one file name inside the granted folder.
 fn sanitise(name: &str) -> Result<String, PluginError> {
     let valid = !name.is_empty()
@@ -205,10 +248,21 @@ fn run(entry: &str, params_text: &str) -> Result<String, PluginError> {
     let params = json::parse(params_text)
         .map_err(|reason| PluginError::invalid_input("params", format!("not valid JSON: {reason}")))?;
 
+    // The workspace entries update panels only; they never resolve a module.
+    match entry {
+        WORKSPACE_ENTER => return ui::workspace_enter(&workspace_param(&params)?),
+        WORKSPACE_EXIT => return ui::workspace_exit(&workspace_param(&params)?),
+        REFRESH_RESULTS => return ui::refresh_results(),
+        _ => {}
+    }
+
     // `create-study` is the panel's single action: it names its module instead
     // of being one. Every other entry is one module.
     let spec = if entry == CREATE_STUDY {
+        let event = panel_event(&params);
         let name = string_param(&params, "module")?
+            .or_else(|| event.and_then(event_row_module).map(|spec| String::from(spec.entry)))
+            .or_else(|| event.and_then(|event| event_value_for(event, "/study/module")))
             .unwrap_or_else(|| String::from("static-structural"));
         module_named(&name).ok_or_else(|| {
             PluginError::invalid_input(
@@ -228,8 +282,11 @@ fn run(entry: &str, params_text: &str) -> Result<String, PluginError> {
         })?
     };
 
-    let study_name =
-        string_param(&params, "study_name")?.unwrap_or_else(|| String::from(spec.entry));
+    let study_name = string_param(&params, "study_name")?.unwrap_or_else(|| {
+        panel_event(&params)
+            .and_then(|event| event_value_for(event, "/study/study_name"))
+            .unwrap_or_else(|| String::from(spec.entry))
+    });
     let stem = sanitise(&study_name)?;
     let material =
         string_param(&params, "material")?.unwrap_or_else(|| String::from(spec.material));
@@ -275,6 +332,9 @@ fn run(entry: &str, params_text: &str) -> Result<String, PluginError> {
     host::progress(0.6, "Writing the study document");
     let study_json = study.to_json();
     host::files_write_file(GRANT, &study_file, study_json.as_bytes())?;
+
+    // The workspace panels show the latest handoff; the solver owns the rest.
+    ui::note_study(&study_file, spec.module);
 
     host::log(
         1,
@@ -341,13 +401,18 @@ pub extern "C" fn on_event(
 }
 
 #[export_name = "craft:plugin/ui-provider@0.2.0#on-enter"]
-pub extern "C" fn on_enter(_workspace_ptr: *const u8, _workspace_len: usize) -> *mut u8 {
-    host::finish_unit(Ok(()))
+pub extern "C" fn on_enter(workspace_ptr: *const u8, workspace_len: usize) -> *mut u8 {
+    // Reserved: the host runs a workspace's hooks as the read entries its
+    // workspace-spec names, not through this export. Kept coherent for a host
+    // that calls it.
+    let workspace = host::exported_string(workspace_ptr, workspace_len);
+    host::finish_unit(ui::workspace_enter(&workspace).map(|_| ()))
 }
 
 #[export_name = "craft:plugin/ui-provider@0.2.0#on-exit"]
-pub extern "C" fn on_exit(_workspace_ptr: *const u8, _workspace_len: usize) -> *mut u8 {
-    host::finish_unit(Ok(()))
+pub extern "C" fn on_exit(workspace_ptr: *const u8, workspace_len: usize) -> *mut u8 {
+    let workspace = host::exported_string(workspace_ptr, workspace_len);
+    host::finish_unit(ui::workspace_exit(&workspace).map(|_| ()))
 }
 
 #[panic_handler]

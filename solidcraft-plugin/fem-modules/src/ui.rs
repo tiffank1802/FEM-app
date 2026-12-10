@@ -1,4 +1,4 @@
-//! The host-drawn Simulation panel.
+//! The host-drawn Simulation panel and workspace.
 //!
 //! A SolidCraft UI plugin ships no UI code: it declares panels as data and the
 //! host draws them (`ui@0.1`, `ui-provider.describe`). The declarations travel
@@ -16,30 +16,57 @@
 //! - `node` = the `widget` variant: a one-byte case index, padding to four,
 //!   then the payload; its size is the largest payload (`table`, 52 bytes)
 //!   plus the four-byte header, 56 bytes;
+//! - `workspace-spec` = id, name and icon strings, `applies-to`,
+//!   `ribbon-tabs`, `panels`, `builtin-panels` lists and two
+//!   `option<string>` hooks (80 bytes);
 //! - `list<T>` is a pointer and a length, both `u32`; the elements live in
 //!   their own allocation with `T`'s size as the stride.
 //!
 //! The panel mirrors the workbench's own Simulation window: modules under
 //! their catalogue category, each with the catalogue status, a Study tab that
-//! names a study and creates it, and a Results tab. Every string is ASCII and
-//! every widget is drawn by SolidCraft.
+//! names a study and creates it, and a Results tab. The workspace,
+//! `simulation`, places four panels beside the host's: Modules (left), Study
+//! and Results (right) and Messages (bottom). Its enter and exit hooks fill
+//! them through `ui.set-data`. Every string is ASCII and every widget is drawn
+//! by SolidCraft.
 
+use alloc::format;
 use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
-use crate::host;
+use crate::host::{self, PluginError};
+use crate::json;
 
 const UI_VERSION: u32 = 1;
 const PANEL_ID: &str = "fem-simulation";
 const PANEL_TITLE: &str = "Simulation";
-/// `dock-zone` case index: left, right, bottom.
+/// The workspace's panels, in declaration order.
+const MODULES_PANEL: &str = "fem-modules";
+const STUDY_PANEL: &str = "fem-study";
+const RESULTS_PANEL: &str = "fem-results";
+const MESSAGES_PANEL: &str = "fem-messages";
+/// The workspace id; the host shows it as `plugin:fem-modules/<id>`.
+pub const WORKSPACE_ID: &str = "simulation";
+const WORKSPACE_NAME: &str = "Simulation";
+/// A workspace mark from the app's icon registry (`iso_analysis`).
+const WORKSPACE_ICON: &str = "iso_analysis";
+/// `design-kind` case index for `part`.
+const DESIGN_PART: u8 = 0;
+
+/// `dock-zone` case indexes: left, right, bottom.
+const DOCK_LEFT: u8 = 0;
 const DOCK_RIGHT: u8 = 1;
+const DOCK_BOTTOM: u8 = 2;
 
 /// `widget` case indexes, in the interface's declaration order.
 const WIDGET_GROUP: u8 = 0;
 const WIDGET_TABS: u8 = 1;
 const WIDGET_TOOLBAR: u8 = 3;
+const WIDGET_BUTTON: u8 = 4;
 const WIDGET_FORM: u8 = 5;
+const WIDGET_ITEM_LIST: u8 = 6;
 const WIDGET_TEXT: u8 = 10;
+const WIDGET_PROGRESS: u8 = 11;
 const WIDGET_EMPTY_STATE: u8 = 12;
 
 /// `field-kind` case indexes, in the interface's declaration order.
@@ -56,9 +83,19 @@ const OPTION_STRING_BYTES: usize = 12;
 const TAB_BYTES: usize = 12;
 /// Size of `field`: key and label strings, kind, choices list, option<string>.
 const FIELD_BYTES: usize = 40;
+/// Size of `workspace-spec`: three strings, four lists, two `option<string>`.
+const WORKSPACE_BYTES: usize = 80;
+/// Size of `ribbon-tab` and `ribbon-group`: a string and a list.
+const RIBBON_RECORD_BYTES: usize = 16;
+/// Size of the `panels` tuple: the dock zone, padding, a list of panel ids.
+const PLACEMENT_BYTES: usize = 12;
 
 /// The entry the Study tab's fields and button run.
 const CREATE_STUDY: &str = "create-study";
+/// The entries the workspace and its panels run.
+const WORKSPACE_ENTER: &str = "workspace-enter";
+const WORKSPACE_EXIT: &str = "workspace-exit";
+const REFRESH_RESULTS: &str = "refresh-results";
 
 /// One module button: the label the host draws, the manifest entry it runs
 /// with that entry's defaults, and the status the workbench catalogue gives it
@@ -228,6 +265,15 @@ impl Area {
         self.pad_to(start + OPTION_STRING_BYTES);
     }
 
+    /// Write a present `option<string>`.
+    fn some_string(&mut self, text: &str) {
+        let start = self.bytes.len();
+        self.u8(1);
+        self.align(4);
+        self.string(text);
+        self.pad_to(start + OPTION_STRING_BYTES);
+    }
+
     /// Write a `list` whose elements are already laid out in `elements`.
     fn list(&mut self, elements: &[u8], align: usize, count: u32) {
         let pointer = host::allocate_bytes(elements, align);
@@ -288,6 +334,45 @@ fn action_toolbar_node(label: &str, entry: &str) -> Vec<u8> {
         debug_assert_eq!(elements.bytes.len(), BUTTON_BYTES);
         area.list(&elements.bytes, 4, 1);
     })
+}
+
+/// A toolbar of actions: each pair is the label the host draws and the entry.
+fn actions_node(actions: &[(&str, &str)]) -> Vec<u8> {
+    node(WIDGET_TOOLBAR, |area| {
+        let mut elements = Area::new();
+        for (label, entry) in actions {
+            elements.string(label);
+            elements.no_string();
+            elements.string(entry);
+        }
+        debug_assert_eq!(elements.bytes.len(), actions.len() * BUTTON_BYTES);
+        area.list(&elements.bytes, 4, actions.len() as u32);
+    })
+}
+
+/// One standalone button: the same `button-spec` as a toolbar element.
+fn button_node(label: &str, entry: &str) -> Vec<u8> {
+    node(WIDGET_BUTTON, |area| {
+        area.string(label);
+        area.no_string();
+        area.string(entry);
+    })
+}
+
+/// A list bound to a data path; a click on a row runs `on_select`.
+fn item_list_node(bind: &str, on_select: Option<&str>) -> Vec<u8> {
+    node(WIDGET_ITEM_LIST, |area| {
+        area.string(bind);
+        match on_select {
+            Some(entry) => area.some_string(entry),
+            None => area.no_string(),
+        }
+    })
+}
+
+/// A progress bar bound to a number in the panel's data.
+fn progress_node(path: &str) -> Vec<u8> {
+    node(WIDGET_PROGRESS, |area| area.string(path))
 }
 
 /// One `tab` element: its label and the index of its content node.
@@ -422,22 +507,388 @@ fn layout() -> Area {
     area
 }
 
-fn panel(area: &mut Area) {
-    area.string(PANEL_ID);
-    area.string(PANEL_TITLE);
-    area.list(&[DOCK_RIGHT], 1, 1);
-    area.raw(&layout().bytes);
+/// Builds a panel layout from widget nodes: each helper returns the index of
+/// the node it appended, so a group names its children without arithmetic.
+struct Nodes {
+    nodes: Vec<Vec<u8>>,
 }
 
-/// The `declarations` record: UI version 1, one panel, no workspaces.
+impl Nodes {
+    fn new() -> Self {
+        Self { nodes: Vec::new() }
+    }
+
+    fn push(&mut self, node: Vec<u8>) -> u32 {
+        debug_assert_eq!(node.len(), NODE_BYTES);
+        self.nodes.push(node);
+        (self.nodes.len() - 1) as u32
+    }
+
+    fn text(&mut self, text: &str) -> u32 {
+        self.push(text_node(text))
+    }
+
+    fn empty_state(&mut self, text: &str) -> u32 {
+        self.push(empty_state_node(text))
+    }
+
+    fn actions(&mut self, actions: &[(&str, &str)]) -> u32 {
+        self.push(actions_node(actions))
+    }
+
+    fn button(&mut self, label: &str, entry: &str) -> u32 {
+        self.push(button_node(label, entry))
+    }
+
+    fn item_list(&mut self, bind: &str, on_select: Option<&str>) -> u32 {
+        self.push(item_list_node(bind, on_select))
+    }
+
+    fn progress(&mut self, path: &str) -> u32 {
+        self.push(progress_node(path))
+    }
+
+    fn form(&mut self, bind: &str, fields: &[FieldSpec]) -> u32 {
+        self.push(form_node(bind, fields))
+    }
+
+    /// The `layout` record: the root index and every node, in index order.
+    fn finish(self, root: u32) -> Vec<u8> {
+        let mut nodes = Area::new();
+        for node in &self.nodes {
+            nodes.raw(node);
+        }
+        let mut area = Area::new();
+        area.u32(root);
+        area.list(&nodes.bytes, 4, self.nodes.len() as u32);
+        area.bytes
+    }
+
+    /// A layout whose root is node 0, as the manifest writes it: reserve the
+    /// root slot, let `build` append the children, then fill the root group.
+    fn root(self, build: impl FnOnce(&mut Nodes) -> Vec<u32>) -> Vec<u8> {
+        let mut nodes = self;
+        nodes.nodes.push(Vec::new());
+        let children = build(&mut nodes);
+        nodes.nodes[0] = group_node(&children);
+        nodes.finish(0)
+    }
+}
+
+/// Modules (left): the catalogue as a list; a row loads that module.
+fn modules_layout() -> Vec<u8> {
+    Nodes::new().root(|nodes| {
+        let heading = nodes.text("Simulation modules");
+        let purpose = nodes.text("Pick a module to load it into the study, then create the study.");
+        let list = nodes.item_list("/modules", Some(CREATE_STUDY));
+        let note = nodes.text("The list is filled when the Simulation workspace opens.");
+        let reload = nodes.actions(&[("Reload modules", WORKSPACE_ENTER)]);
+        vec![heading, purpose, list, note, reload]
+    })
+}
+
+/// Study (right): the study form, its actions and the file convention.
+fn study_layout() -> Vec<u8> {
+    Nodes::new().root(|nodes| {
+        let heading = nodes.text("Study setup");
+        let purpose = nodes.text(
+            "Choose a module and name the study. Changing a field creates the study with that value.",
+        );
+        let form = nodes.form("/study", STUDY_FIELDS);
+        let create = nodes.button("Create study", CREATE_STUDY);
+        let refresh = nodes.actions(&[("Refresh results", REFRESH_RESULTS)]);
+        let convention = nodes.text("Writes <study>.step and <study>.study.json to the granted folder.");
+        let empty = nodes.empty_state("No study created in this session yet.");
+        vec![heading, purpose, form, create, refresh, convention, empty]
+    })
+}
+
+/// Results (right or bottom): the solver output the sidecar leaves beside a
+/// study, and how far the read has gone.
+fn results_layout() -> Vec<u8> {
+    Nodes::new().root(|nodes| {
+        let heading = nodes.text("Solver output");
+        let purpose =
+            nodes.text("The FEM sidecar writes results beside each study in the granted folder.");
+        let progress = nodes.progress("/solve/progress");
+        let list = nodes.item_list("/results", None);
+        let actions = nodes.actions(&[("Refresh results", REFRESH_RESULTS)]);
+        let empty = nodes.empty_state("No results read yet: solve a study, then refresh.");
+        vec![heading, purpose, progress, list, actions, empty]
+    })
+}
+
+/// Messages (bottom): what the plugin and the workspace hooks report.
+fn messages_layout() -> Vec<u8> {
+    Nodes::new().root(|nodes| {
+        let heading = nodes.text("Messages");
+        let list = nodes.item_list("/messages", None);
+        let actions = nodes.actions(&[("Reload messages", WORKSPACE_ENTER)]);
+        let empty = nodes.empty_state("No messages.");
+        vec![heading, list, actions, empty]
+    })
+}
+
+/// One panel beyond the original `fem-simulation`: its manifest identity, the
+/// dock zones it may use and its layout.
+struct ExtraPanel {
+    id: &'static str,
+    title: &'static str,
+    zones: &'static [u8],
+    layout: fn() -> Vec<u8>,
+}
+
+const EXTRA_PANELS: &[ExtraPanel] = &[
+    ExtraPanel { id: MODULES_PANEL, title: "Modules", zones: &[DOCK_LEFT], layout: modules_layout },
+    ExtraPanel { id: STUDY_PANEL, title: "Study", zones: &[DOCK_RIGHT], layout: study_layout },
+    ExtraPanel {
+        id: RESULTS_PANEL,
+        title: "Results",
+        zones: &[DOCK_RIGHT, DOCK_BOTTOM],
+        layout: results_layout,
+    },
+    ExtraPanel {
+        id: MESSAGES_PANEL,
+        title: "Messages",
+        zones: &[DOCK_BOTTOM],
+        layout: messages_layout,
+    },
+];
+
+// ---------------------------------------------------------------------------
+// The Simulation workspace
+// ---------------------------------------------------------------------------
+
+struct RibbonGroup {
+    name: &'static str,
+    entries: &'static [&'static str],
+}
+
+struct RibbonTab {
+    name: &'static str,
+    groups: &'static [RibbonGroup],
+}
+
+/// One dock zone and the panels placed in it. The order is the manifest's.
+struct Placement {
+    zone: u8,
+    panels: &'static [&'static str],
+}
+
+const RIBBON: &[RibbonTab] = &[
+    RibbonTab {
+        name: "Simulation",
+        groups: &[
+            RibbonGroup { name: "Structures", entries: &["static-structural", "modal"] },
+            RibbonGroup { name: "Thermal", entries: &["thermal"] },
+            RibbonGroup { name: "Fluids", entries: &["cfd"] },
+        ],
+    },
+    RibbonTab {
+        name: "More physics",
+        groups: &[
+            RibbonGroup { name: "Electromagnetics", entries: &["electromagnetics"] },
+            RibbonGroup { name: "Acoustics", entries: &["acoustics"] },
+            RibbonGroup { name: "Multiphysics", entries: &["multiphysics"] },
+            RibbonGroup { name: "Optimization", entries: &["optimization"] },
+        ],
+    },
+    RibbonTab {
+        name: "Study",
+        groups: &[
+            RibbonGroup { name: "Study", entries: &["create-study"] },
+            RibbonGroup { name: "Results", entries: &["refresh-results"] },
+            RibbonGroup { name: "Workspace", entries: &["workspace-enter", "workspace-exit"] },
+        ],
+    },
+];
+
+const PLACEMENTS: &[Placement] = &[
+    Placement { zone: DOCK_LEFT, panels: &[MODULES_PANEL] },
+    Placement { zone: DOCK_RIGHT, panels: &[STUDY_PANEL, RESULTS_PANEL] },
+    Placement { zone: DOCK_BOTTOM, panels: &[MESSAGES_PANEL] },
+];
+
+/// Host panels kept while the workspace is shown: the model browser and the
+/// history timeline. The 3D viewport is host-owned and not a dock panel.
+const BUILTIN_PANELS: &[&str] = &["browser", "history"];
+
+/// One `workspace-spec`: three strings, four lists and two hooks, 80 bytes.
+fn simulation_workspace() -> Vec<u8> {
+    let mut area = Area::new();
+    area.string(WORKSPACE_ID);
+    area.string(WORKSPACE_NAME);
+    area.string(WORKSPACE_ICON);
+
+    let applies_to = [DESIGN_PART];
+    area.list(&applies_to, 1, 1);
+
+    let mut tabs = Area::new();
+    for tab in RIBBON {
+        tabs.string(tab.name);
+        let mut groups = Area::new();
+        for group in tab.groups {
+            groups.string(group.name);
+            let mut entries = Area::new();
+            for entry in group.entries {
+                entries.string(entry);
+            }
+            groups.list(&entries.bytes, 4, group.entries.len() as u32);
+        }
+        debug_assert_eq!(groups.bytes.len() % RIBBON_RECORD_BYTES, 0);
+        tabs.list(&groups.bytes, 4, tab.groups.len() as u32);
+    }
+    debug_assert_eq!(tabs.bytes.len() % RIBBON_RECORD_BYTES, 0);
+    area.list(&tabs.bytes, 4, RIBBON.len() as u32);
+
+    let mut placements = Area::new();
+    for placement in PLACEMENTS {
+        placements.u8(placement.zone);
+        placements.align(4);
+        let mut ids = Area::new();
+        for id in placement.panels {
+            ids.string(id);
+        }
+        placements.list(&ids.bytes, 4, placement.panels.len() as u32);
+    }
+    debug_assert_eq!(placements.bytes.len() % PLACEMENT_BYTES, 0);
+    area.list(&placements.bytes, 4, PLACEMENTS.len() as u32);
+
+    let mut builtin = Area::new();
+    for id in BUILTIN_PANELS {
+        builtin.string(id);
+    }
+    area.list(&builtin.bytes, 4, BUILTIN_PANELS.len() as u32);
+
+    area.some_string(WORKSPACE_ENTER);
+    area.some_string(WORKSPACE_EXIT);
+
+    debug_assert_eq!(area.bytes.len(), WORKSPACE_BYTES);
+    area.bytes
+}
+
+// ---------------------------------------------------------------------------
+// Panel data
+// ---------------------------------------------------------------------------
+
+/// Fill every workspace panel when the workspace opens. The host calls it as
+/// a read-only entry with `{"workspace": "simulation"}`; it updates only this
+/// plugin's own panels.
+pub fn workspace_enter(workspace: &str) -> Result<String, PluginError> {
+    let mut modules = Vec::new();
+    let mut index = 0usize;
+    for category in CATEGORIES {
+        for module in category.modules {
+            modules.push(host::Datum::text(format!("/modules/{index}/label"), module.label));
+            modules.push(host::Datum::text(format!("/modules/{index}/status"), module.status));
+            index += 1;
+        }
+    }
+    host::ui_set_data(MODULES_PANEL, &modules)?;
+    host::ui_set_data(
+        STUDY_PANEL,
+        &[
+            host::Datum::text("/study/module", MODULE_CHOICES[0]),
+            host::Datum::text("/study/study_name", "static-structural"),
+        ],
+    )?;
+    host::ui_set_data(
+        RESULTS_PANEL,
+        &[
+            host::Datum::number("/solve/progress", 0.0),
+            host::Datum::text("/results/0/label", "No solver output read in this session."),
+        ],
+    )?;
+    host::ui_set_data(
+        MESSAGES_PANEL,
+        &[
+            host::Datum::text(
+                "/messages/0/label",
+                format!("Entered the Simulation workspace ({workspace})."),
+            ),
+            host::Datum::text(
+                "/messages/1/label",
+                "Studies go to fem-studies/<study>.study.json in the granted folder.",
+            ),
+            host::Datum::text(
+                "/messages/2/label",
+                "The FEM sidecar solves them; the plugin never starts it.",
+            ),
+        ],
+    )?;
+    Ok(format!(
+        "{{\"workspace\":{},\"entered\":true,\"modules\":{index}}}",
+        json::quoted(workspace)
+    ))
+}
+
+/// Note the exit and reset the progress when the workspace closes.
+pub fn workspace_exit(workspace: &str) -> Result<String, PluginError> {
+    host::ui_set_data(
+        MESSAGES_PANEL,
+        &[host::Datum::text(
+            "/messages/0/label",
+            format!("Left the Simulation workspace ({workspace})."),
+        )],
+    )?;
+    host::ui_set_data(RESULTS_PANEL, &[host::Datum::number("/solve/progress", 0.0)])?;
+    Ok(format!("{{\"workspace\":{},\"exited\":true}}", json::quoted(workspace)))
+}
+
+/// Reload the results view. A plugin entry is one-shot and the sidecar owns the
+/// output files, so the view restates the handoff instead of reading a solve.
+pub fn refresh_results() -> Result<String, PluginError> {
+    host::ui_set_data(
+        RESULTS_PANEL,
+        &[
+            host::Datum::number("/solve/progress", 0.0),
+            host::Datum::text("/results/0/label", "No solver output read in this session."),
+        ],
+    )?;
+    host::ui_set_data(
+        MESSAGES_PANEL,
+        &[host::Datum::text(
+            "/messages/0/label",
+            "Results refreshed: the FEM sidecar owns the output files.",
+        )],
+    )?;
+    Ok(String::from("{\"status\":\"refreshed\",\"results\":0}"))
+}
+
+/// Show the latest study in the Messages panel. Best effort: a missing panel
+/// must never fail the study that was just written.
+pub fn note_study(study: &str, module: &str) {
+    let _ = host::ui_set_data(
+        MESSAGES_PANEL,
+        &[host::Datum::text(
+            "/messages/0/label",
+            format!("Queued {study} for module {module}."),
+        )],
+    );
+}
+
+fn panel(area: &mut Area, id: &str, title: &str, zones: &[u8], layout: &[u8]) {
+    area.string(id);
+    area.string(title);
+    area.list(zones, 1, zones.len() as u32);
+    area.raw(layout);
+}
+
+/// The `declarations` record: UI version 1, five panels, one workspace.
 pub fn declarations() -> *mut u8 {
     let mut panels = Area::new();
-    panel(&mut panels);
+    panel(&mut panels, PANEL_ID, PANEL_TITLE, &[DOCK_RIGHT], &layout().bytes);
+    for spec in EXTRA_PANELS {
+        panel(&mut panels, spec.id, spec.title, spec.zones, &(spec.layout)());
+    }
+
+    let mut workspaces = Area::new();
+    workspaces.raw(&simulation_workspace());
 
     let mut area = Area::new();
     area.u32(UI_VERSION);
-    area.list(&panels.bytes, 4, 1);
-    area.list(&[], 4, 0);
+    area.list(&panels.bytes, 4, 1 + EXTRA_PANELS.len() as u32);
+    area.list(&workspaces.bytes, 4, 1);
     debug_assert_eq!(area.bytes.len(), DECLARATIONS_BYTES);
     host::allocate_bytes(&area.bytes, 4) as *mut u8
 }

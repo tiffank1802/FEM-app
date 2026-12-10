@@ -169,6 +169,40 @@
             "mesh_path": {"type": "string", "title": "Mesh file", "default": "", "description": "Optional mesh file, relative to the study. Leave empty to mesh the exported STEP."}
           }
         }
+      },
+      {
+        "name": "workspace-enter",
+        "effect": "read",
+        "input_schema": {
+          "type": "object",
+          "title": "Enter the Simulation workspace",
+          "description": "Fills the Simulation workspace panels when it opens: the module list, the study form, the results view and the messages. The host runs it with {\"workspace\": \"simulation\"}.",
+          "properties": {
+            "workspace": {"type": "string", "title": "Workspace", "default": "simulation", "description": "The workspace id being entered."}
+          }
+        }
+      },
+      {
+        "name": "workspace-exit",
+        "effect": "read",
+        "input_schema": {
+          "type": "object",
+          "title": "Leave the Simulation workspace",
+          "description": "Notes the exit in the messages and resets the results progress when the Simulation workspace closes. The host runs it with {\"workspace\": \"simulation\"}.",
+          "properties": {
+            "workspace": {"type": "string", "title": "Workspace", "default": "simulation", "description": "The workspace id being left."}
+          }
+        }
+      },
+      {
+        "name": "refresh-results",
+        "effect": "read",
+        "input_schema": {
+          "type": "object",
+          "title": "Refresh results",
+          "description": "Reloads the results view. The plugin cannot watch or read a solve: the FEM sidecar writes its output beside each study in the granted folder.",
+          "properties": {}
+        }
       }
     ],
     "ribbon_groups": [
@@ -281,9 +315,107 @@
               {"widget": {"group": [39, 40, 41]}}
             ]
           }
+        },
+        {
+          "id": "fem-modules",
+          "title": "Modules",
+          "zones": ["left"],
+          "layout": {
+            "root": 0,
+            "nodes": [
+              {"widget": {"group": [1, 2, 3, 4, 5]}},
+              {"widget": {"text": "Simulation modules"}},
+              {"widget": {"text": "Pick a module to load it into the study, then create the study."}},
+              {"widget": {"item-list": {"bind": "/modules", "on_select": "create-study"}}},
+              {"widget": {"text": "The list is filled when the Simulation workspace opens."}},
+              {"widget": {"toolbar": [{"label": "Reload modules", "entry": "workspace-enter"}]}}
+            ]
+          }
+        },
+        {
+          "id": "fem-study",
+          "title": "Study",
+          "zones": ["right"],
+          "layout": {
+            "root": 0,
+            "nodes": [
+              {"widget": {"group": [1, 2, 3, 4, 5, 6, 7]}},
+              {"widget": {"text": "Study setup"}},
+              {"widget": {"text": "Choose a module and name the study. Changing a field creates the study with that value."}},
+              {"widget": {"form": {"bind": "/study", "fields": [
+                {"key": "module", "label": "Module", "kind": "choice", "choices": ["Static structural", "Modal", "Thermal", "Fluid dynamics", "Electromagnetics", "Acoustics", "Multiphysics", "Optimization"], "on_change": "create-study"},
+                {"key": "study_name", "label": "Study name", "kind": "text", "choices": [], "on_change": "create-study"}
+              ]}}},
+              {"widget": {"button": {"label": "Create study", "icon": null, "entry": "create-study"}}},
+              {"widget": {"toolbar": [{"label": "Refresh results", "entry": "refresh-results"}]}},
+              {"widget": {"text": "Writes <study>.step and <study>.study.json to the granted folder."}},
+              {"widget": {"empty-state": "No study created in this session yet."}}
+            ]
+          }
+        },
+        {
+          "id": "fem-results",
+          "title": "Results",
+          "zones": ["right", "bottom"],
+          "layout": {
+            "root": 0,
+            "nodes": [
+              {"widget": {"group": [1, 2, 3, 4, 5, 6]}},
+              {"widget": {"text": "Solver output"}},
+              {"widget": {"text": "The FEM sidecar writes results beside each study in the granted folder."}},
+              {"widget": {"progress": "/solve/progress"}},
+              {"widget": {"item-list": {"bind": "/results", "on_select": null}}},
+              {"widget": {"toolbar": [{"label": "Refresh results", "entry": "refresh-results"}]}},
+              {"widget": {"empty-state": "No results read yet: solve a study, then refresh."}}
+            ]
+          }
+        },
+        {
+          "id": "fem-messages",
+          "title": "Messages",
+          "zones": ["bottom"],
+          "layout": {
+            "root": 0,
+            "nodes": [
+              {"widget": {"group": [1, 2, 3, 4]}},
+              {"widget": {"text": "Messages"}},
+              {"widget": {"item-list": {"bind": "/messages", "on_select": null}}},
+              {"widget": {"toolbar": [{"label": "Reload messages", "entry": "workspace-enter"}]}},
+              {"widget": {"empty-state": "No messages."}}
+            ]
+          }
         }
       ],
-      "workspaces": []
+      "workspaces": [
+        {
+          "id": "simulation",
+          "name": "Simulation",
+          "icon": "iso_analysis",
+          "applies_to": ["part"],
+          "ribbon": [
+            {"name": "Simulation", "groups": [
+              {"name": "Structures", "entries": ["static-structural", "modal"]},
+              {"name": "Thermal", "entries": ["thermal"]},
+              {"name": "Fluids", "entries": ["cfd"]}
+            ]},
+            {"name": "More physics", "groups": [
+              {"name": "Electromagnetics", "entries": ["electromagnetics"]},
+              {"name": "Acoustics", "entries": ["acoustics"]},
+              {"name": "Multiphysics", "entries": ["multiphysics"]},
+              {"name": "Optimization", "entries": ["optimization"]}
+            ]},
+            {"name": "Study", "groups": [
+              {"name": "Study", "entries": ["create-study"]},
+              {"name": "Results", "entries": ["refresh-results"]},
+              {"name": "Workspace", "entries": ["workspace-enter", "workspace-exit"]}
+            ]}
+          ],
+          "panels": [["left", ["fem-modules"]], ["right", ["fem-study", "fem-results"]], ["bottom", ["fem-messages"]]],
+          "builtin_panels": ["browser", "history"],
+          "on_enter": "workspace-enter",
+          "on_exit": "workspace-exit"
+        }
+      ]
     },
     "commands": ["file.export_step"],
     "limits": {"fuel": 10000000, "memory_mib": 64, "deadline_ms": 5000},

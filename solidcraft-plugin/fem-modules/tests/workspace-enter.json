@@ -1,0 +1,9 @@
+{
+  "entry": "workspace-enter",
+  "description": "Fills the Simulation workspace panels when the workspace opens.",
+  "design": "box.sc",
+  "params": {"workspace": "simulation"},
+  "expect": {
+    "reply": {"result": {"workspace": "simulation", "entered": true, "modules": 8}}
+  }
+}
