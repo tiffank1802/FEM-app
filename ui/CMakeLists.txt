@@ -1,10 +1,17 @@
 option(FEM_BUILD_WEB "Build the Slint UI for the web with Emscripten" OFF)
+option(FEM_BUILD_WEB_TEST_HOOKS
+  "Export the JS hooks the browser test drives the web UI with (test builds)" OFF)
 
 if(FEM_BUILD_WEB AND NOT EMSCRIPTEN)
   message(FATAL_ERROR
     "FEM_BUILD_WEB=ON needs the Emscripten toolchain: configure through emcmake "
     "(see ui/web/README.md). Drop -DFEM_BUILD_WEB for the desktop build."
   )
+endif()
+
+if(FEM_BUILD_WEB_TEST_HOOKS AND NOT FEM_BUILD_WEB)
+  message(FATAL_ERROR
+    "FEM_BUILD_WEB_TEST_HOOKS=ON only applies to the web build: pass FEM_BUILD_WEB=ON.")
 endif()
 
 find_program(SLINT_COMPILER_EXECUTABLE NAMES slint-compiler)
@@ -63,6 +70,14 @@ target_include_directories(fem_ui_service PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(fem_ui_service PUBLIC fem_contracts fem_results fem_study)
 if(NOT EMSCRIPTEN)
   target_link_libraries(fem_ui_service PRIVATE fem_httplib)
+else()
+  # The service parses sidecar responses with try/catch (fem/io/json.h throws
+  # on malformed JSON). Emscripten disables exception catching by default and
+  # Slint's -fwasm-exceptions only reaches targets that link Slint, so without
+  # this flag a throw aborts instead of reaching the catch. Do not add it to
+  # fem_ui: Slint's run() leaves the event loop by throwing, and unwind tables
+  # in main.cc would let that exception destroy the UI state on the way out.
+  target_compile_options(fem_ui_service PRIVATE -fwasm-exceptions)
 endif()
 
 # JobRunner posts completions through slint::invoke_from_event_loop, so it
@@ -93,6 +108,11 @@ target_link_libraries(fem_ui PRIVATE
 if(EMSCRIPTEN)
   # Emit fem_ui.js + fem_ui.wasm and ship our own page next to them.
   set_target_properties(fem_ui PROPERTIES SUFFIX ".js")
+  if(FEM_BUILD_WEB_TEST_HOOKS)
+    # The browser test drives the Slint callbacks and reads the result
+    # properties back through these exports (see scripts/test_web_ui.mjs).
+    target_compile_definitions(fem_ui PRIVATE FEM_UI_WEB_TEST_HOOKS)
+  endif()
   add_custom_command(
     TARGET fem_ui POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
