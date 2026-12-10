@@ -269,6 +269,14 @@ extern "C" {
 
 #[link(wasm_import_module = "craft:plugin/files@0.2.0")]
 extern "C" {
+    #[link_name = "read-file"]
+    fn host_read_file(
+        grant: *const u8,
+        grant_len: usize,
+        path: *const u8,
+        path_len: usize,
+        return_area: *mut u8,
+    );
     #[link_name = "write-file"]
     fn host_write_file(
         grant: *const u8,
@@ -305,6 +313,8 @@ extern "C" {
         updates_len: usize,
         return_area: *mut u8,
     );
+    #[link_name = "clear-data"]
+    fn host_clear_data(panel: *const u8, panel_len: usize, return_area: *mut u8);
 }
 
 /// Read a `result<string, plugin-error>` the host wrote into `area`.
@@ -322,6 +332,23 @@ fn take_string_result(area: &[u8]) -> Result<String, PluginError> {
 fn take_unit_result(area: &[u8]) -> Result<(), PluginError> {
     match area[0] {
         0 => Ok(()),
+        1 => Err(plugin_error_at(area, PAYLOAD_OFFSET)),
+        other => Err(PluginError::Trap(format!(
+            "bad result discriminant {other}"
+        ))),
+    }
+}
+
+/// Read a `result<list<u8>, plugin-error>` the host wrote into `area`: the
+/// payload at `PAYLOAD_OFFSET` is the list's pointer and length, or the error.
+fn take_list_result(area: &[u8]) -> Result<Vec<u8>, PluginError> {
+    match area[0] {
+        0 => {
+            let pointer = read_u32(area, PAYLOAD_OFFSET) as *const u8;
+            let length = read_u32(area, PAYLOAD_OFFSET + 4) as usize;
+            let bytes = unsafe { core::slice::from_raw_parts(pointer, length) };
+            Ok(bytes.to_vec())
+        }
         1 => Err(plugin_error_at(area, PAYLOAD_OFFSET)),
         other => Err(PluginError::Trap(format!(
             "bad result discriminant {other}"
@@ -359,6 +386,25 @@ pub fn files_write_file(grant: &str, path: &str, data: &[u8]) -> Result<(), Plug
         );
     }
     take_unit_result(&area)
+}
+
+/// Read one file through `craft:plugin/files.read-file`.
+///
+/// A path inside the grant with no file there is the `invalid-input` error
+/// (field `path`, reason `no such file`), not a permission failure: the caller
+/// decides whether that is an empty state or an error.
+pub fn files_read_file(grant: &str, path: &str) -> Result<Vec<u8>, PluginError> {
+    let mut area = [0u8; RETURN_AREA_BYTES];
+    unsafe {
+        host_read_file(
+            grant.as_ptr(),
+            grant.len(),
+            path.as_ptr(),
+            path.len(),
+            area.as_mut_ptr(),
+        );
+    }
+    take_list_result(&area)
 }
 
 // ---------------------------------------------------------------------------
@@ -436,6 +482,18 @@ pub fn ui_set_data(panel: &str, updates: &[Datum]) -> Result<(), PluginError> {
     take_unit_result(&area)
 }
 
+/// Empty a panel's data through `craft:plugin/ui.clear-data`.
+///
+/// `set-data` merges: a path it does not mention keeps its old value. A panel
+/// that shows a variable list (the result outputs) clears first so rows of an
+/// earlier read do not stay behind.
+pub fn ui_clear_data(panel: &str) -> Result<(), PluginError> {
+    let mut area = [0u8; RETURN_AREA_BYTES];
+    unsafe {
+        host_clear_data(panel.as_ptr(), panel.len(), area.as_mut_ptr());
+    }
+    take_unit_result(&area)
+}
 /// Log one message; the level is the WIT `log.level` enum (debug, info, warn, error).
 pub fn log(level: u8, message: &str) {
     unsafe { host_log(level, message.as_ptr(), message.len()) }

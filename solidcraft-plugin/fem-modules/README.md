@@ -55,7 +55,11 @@ Three read-only entries serve the workspace:
   `{"workspace": "simulation"}`; a ribbon or panel button may run it too.
 - `workspace-exit` notes the exit and resets the results progress. The host
   runs it on leaving.
-- `refresh-results` reloads the Results and Messages views.
+- `refresh-results` reads `<study>.result.json` from the granted folder and
+  fills the Results panel: backend, status, iterations, output files and error.
+  It takes an optional `study_name` (default `static-structural`) and an
+  optional `result_path` that overrides the file name. Read access to
+  `fem-studies` is enough: the entry never writes.
 
 The hooks are read entries, as the host requires: they may update only this
 plugin's own panels, never the design, the files or the camera.
@@ -105,8 +109,9 @@ Each category tab holds a one-line description, one button per module and a
 status badge (`Static structural: prototype - Modal: planned`). The **Study**
 tab holds a form bound to `/study` with a module choice and a study name, a
 **Create study** button, the file convention and an empty state; the form
-fields and the button all run `create-study`. The **Results** tab holds the
-sidecar note, an empty state and a `planned` badge.
+fields and the button all run `create-study`. The **Results** tab names the
+result document, keeps an empty state and points at the Results panel, which
+reads it.
 
 The buttons run their entry with the entry's inputs; a form change runs the
 entry the field declares (`create-study`). The panel is static in the sense
@@ -146,8 +151,10 @@ results progress and the handoff messages. The panels bind to that data:
 - **Study**: a `form` on `/study` (module choice, study name) whose changes run
   `create-study`, a **Create study** button, a **Refresh results** action, the
   file convention and an empty state.
-- **Results**: a `progress` on `/solve/progress`, an `item-list` on `/results`,
-  a **Refresh results** action and an empty state.
+- **Results**: a form on `/results` (the result file, editable, plus read-only
+  backend, status, iterations and error), a `progress` on `/solve/progress`, an
+  `item-list` on `/results/outputs`, a **Refresh results** action and an empty
+  state.
 - **Messages**: an `item-list` on `/messages`, a reload action and an empty
   state.
 
@@ -158,6 +165,32 @@ no `controls` tree, which needs `ui_version` 2.
 Switching workspaces is host UI: `layout.workspace.select` (the command behind
 the switcher) with `{"workspace": "plugin:fem-modules/simulation"}`. The
 workspace is inert data until then; installing the plugin runs no code.
+
+### The result document
+
+The sidecar writes `<study>.result.json` beside each study
+(`apps/fem_sidecar/main.cc`), and the workbench reads it with
+`fem::result_summary_from_json` (`src/results/result_summary.cc`). The plugin
+reads the same document with its own JSON reader and fills the Results panel
+through `ui.set-data`:
+
+| Data path | Content |
+|---|---|
+| `/results/result_path` | The file that was read |
+| `/results/backend` | The solver backend, such as `dealii-elasticity` |
+| `/results/status` | `done` or `failed` |
+| `/results/iterations` | The iteration count, `-` when the backend reports none |
+| `/results/outputs/<n>/label` | One row per output file |
+| `/results/error` | The failure message, or the read problem |
+| `/solve/progress` | 1 after a document was read, 0 otherwise |
+
+`backend` and `status` are required strings, `outputs` is required and must be
+a list of strings, and `iterations` and `error` are optional. Malformed JSON, a
+non-object, a missing field or a field of the wrong type is shown in the panel
+with its reason, and the entry still returns successfully so the panel can show
+it. A file that does not exist is the panel's empty state, not an error. The
+reply repeats the outcome as JSON, for example
+`{"status":"done","result":"plate.result.json","backend":"dealii-elasticity","iterations":18,"outputs":1}`.
 
 ## Permissions
 
@@ -206,36 +239,43 @@ solidcraft-cli plugin check fem-modules
 solidcraft-cli plugin test fem-modules
 ```
 
-`plugin check` validates the manifest, permissions and the component's WIT
-world. `plugin test` installs the package in a scratch folder and runs the
-cases in [`tests/`](tests/) on the real host: each case exports the box design
-and checks the written study file (the workspace cases check the hook replies),
-and every run converts the panel and workspace declarations from `describe`
-and compares them with the manifest. Both commands need the SolidCraft CLI.
-
 SolidCraft CLI 0.57.0, on this package:
 
 ```text
 $ solidcraft-cli plugin check fem-modules
 fem-modules 0.1.0 (command plugin): no problems
 entry   fem-modules.static-structural (command; fields: boundary_conditions, material, material_properties, mesh_path, solver_parameters, study_name)
-... (one line per entry, including create-study with module and
-     workspace-enter / workspace-exit with workspace)
+... (one line per entry, including create-study with module,
+     workspace-enter / workspace-exit with workspace and
+     refresh-results with result_path and study_name)
 $ solidcraft-cli plugin test fem-modules
-pass  acoustics, 266 ms
-pass  cfd, 65 ms
-pass  create-study, 60 ms
-pass  electromagnetics, 57 ms
-pass  modal, 60 ms
-pass  multiphysics, 55 ms
-pass  optimization, 58 ms
-pass  refresh-results, 56 ms
-pass  static-structural, 59 ms
-pass  thermal, 58 ms
-pass  workspace-enter, 53 ms
-pass  workspace-exit, 53 ms
-fem-modules 0.1.0: 12 passed, 0 failed, 0 skipped
+pass  acoustics, 264 ms
+pass  cfd, 105 ms
+pass  create-study, 110 ms
+pass  electromagnetics, 151 ms
+pass  modal, 121 ms
+pass  multiphysics, 149 ms
+pass  optimization, 127 ms
+pass  refresh-results, 112 ms
+pass  result-invalid (refresh-results), 132 ms
+pass  result-refresh (refresh-results), 185 ms
+pass  static-structural, 155 ms
+pass  thermal, 134 ms
+pass  workspace-enter, 126 ms
+pass  workspace-exit, 107 ms
+fem-modules 0.1.0: 14 passed, 0 failed, 0 skipped
 ```
+
+`plugin check` validates the manifest, permissions and the component's WIT
+world. `plugin test` installs the package in a scratch folder and runs the
+cases in [`tests/`](tests/) on the real host: each case exports the box design
+and checks the written study file, the workspace cases check the hook replies,
+and the result cases seed the granted folder from
+[`tests/result-grant`](tests/result-grant) and
+[`tests/result-invalid-grant`](tests/result-invalid-grant) to read a real
+document and a broken one. Every run converts the panel and workspace
+declarations from `describe` and compares them with the manifest. Both commands
+need the SolidCraft CLI.
 
 ## Install
 
@@ -254,10 +294,11 @@ switch to the **Simulation** workspace from the workspace switcher, or call
 ## Known limits
 
 - A plugin entry is one-shot: the plugin cannot watch a solve or display live
-  solver state. The Results panel shows the handoff, and `refresh-results`
-  restates it; the sidecar's files stay in the granted folder.
-- The plugin has no directory listing, so it cannot discover the output files
-  the sidecar writes; it knows only the study it just queued.
+  solver state. The Results panel reads the result document when the user
+  refreshes it; it shows the file's last state, not a running solve.
+- The plugin has no directory listing, so it cannot discover the sidecar's
+  files: it reads the one result file the user names (by default
+  `<study>.result.json`).
 - This host draws `item-tree` and `chart` as "needs a newer SolidCraft"
   placeholders, so the workspace uses `item-list` instead. The `controls`
   widget belongs to `ui_version` 2 and is not used.

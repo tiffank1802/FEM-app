@@ -200,8 +200,11 @@
         "input_schema": {
           "type": "object",
           "title": "Refresh results",
-          "description": "Reloads the results view. The plugin cannot watch or read a solve: the FEM sidecar writes its output beside each study in the granted folder.",
-          "properties": {}
+          "description": "Reads the sidecar's result document from the granted folder and fills the Results panel: backend, status, iterations, outputs and error.",
+          "properties": {
+            "study_name": {"type": "string", "title": "Study name", "default": "static-structural", "description": "Study whose result document to read: <study_name>.result.json. The result_path input overrides it."},
+            "result_path": {"type": "string", "title": "Result file", "default": "", "description": "Result document to read, relative to the granted folder. Leave empty to read <study_name>.result.json."}
+          }
         }
       }
     ],
@@ -309,9 +312,9 @@
               {"widget": {"empty-state": "No study yet: fill in the fields and press Create study."}},
               {"widget": {"group": [33, 34, 35, 36, 37]}},
 
-              {"widget": {"text": "The FEM sidecar writes results beside each study."}},
+              {"widget": {"text": "The FEM sidecar writes <study>.result.json beside each study."}},
               {"widget": {"empty-state": "No results yet: solve a study and its output files appear in the granted folder."}},
-              {"widget": {"text": "Results view: planned"}},
+              {"widget": {"text": "The Results panel reads it: set the result file and press Refresh results."}},
               {"widget": {"group": [39, 40, 41]}}
             ]
           }
@@ -360,11 +363,18 @@
           "layout": {
             "root": 0,
             "nodes": [
-              {"widget": {"group": [1, 2, 3, 4, 5, 6]}},
+              {"widget": {"group": [1, 2, 3, 4, 5, 6, 7]}},
               {"widget": {"text": "Solver output"}},
-              {"widget": {"text": "The FEM sidecar writes results beside each study in the granted folder."}},
+              {"widget": {"text": "Reads <study>.result.json from the granted folder; the FEM sidecar writes it beside each study."}},
+              {"widget": {"form": {"bind": "/results", "fields": [
+                {"key": "result_path", "label": "Result file", "kind": "text", "choices": [], "on_change": "refresh-results"},
+                {"key": "backend", "label": "Backend", "kind": "text", "choices": []},
+                {"key": "status", "label": "Status", "kind": "text", "choices": []},
+                {"key": "iterations", "label": "Iterations", "kind": "text", "choices": []},
+                {"key": "error", "label": "Error", "kind": "text", "choices": []}
+              ]}}},
               {"widget": {"progress": "/solve/progress"}},
-              {"widget": {"item-list": {"bind": "/results", "on_select": null}}},
+              {"widget": {"item-list": {"bind": "/results/outputs", "on_select": null}}},
               {"widget": {"toolbar": [{"label": "Refresh results", "entry": "refresh-results"}]}},
               {"widget": {"empty-state": "No results read yet: solve a study, then refresh."}}
             ]

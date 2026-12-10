@@ -1,0 +1,14 @@
+{
+  "entry": "refresh-results",
+  "description": "Reads the sidecar's result document from the granted folder and fills the Results panel.",
+  "design": "box.sc",
+  "params": {"study_name": "plate"},
+  "grants": {
+    "folders": [
+      {"name": "fem-studies", "read": true, "write": true, "from": "result-grant"}
+    ]
+  },
+  "expect": {
+    "reply": {"result": {"status": "done", "result": "plate.result.json", "backend": "dealii-elasticity", "iterations": 18, "outputs": 1}}
+  }
+}
