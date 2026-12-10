@@ -342,6 +342,24 @@ if(FEM_WITH_DEALII)
           PROPERTIES LABELS "mpi" TIMEOUT 900
         )
 
+        # MPI-parallel conjugate heat transfer on the regression case of the
+        # serial CHT test: the mean interface temperature, the interface heat
+        # flow and the temperature DoF norm are compared with the serial
+        # ConjugateHeatTransfer backend, and 1-rank vs 2-rank independence is
+        # checked. See tests/test_mpi_cht.cc.
+        add_executable(test_mpi_cht tests/test_mpi_cht.cc)
+        target_link_libraries(test_mpi_cht fem_solvers)
+        deal_ii_setup_target(test_mpi_cht)
+        add_test(NAME solvers.mpi_cht
+          COMMAND ${DEAL_II_MPIEXEC} ${DEAL_II_MPIEXEC_NUMPROC_FLAG} 2
+                  ${DEAL_II_MPIEXEC_PREFLAGS}
+                  $<TARGET_FILE:test_mpi_cht>
+                  ${DEAL_II_MPIEXEC_POSTFLAGS}
+        )
+        set_tests_properties(solvers.mpi_cht
+          PROPERTIES LABELS "mpi" TIMEOUT 900
+        )
+
         # MPI-parallel J2 plasticity on the uniaxial bar of the serial
         # plasticity test. Runs with 2 ranks and compares the stress-strain
         # response and the displacement norm with the serial Plasticity

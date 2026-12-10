@@ -117,6 +117,10 @@ public:
   /// unit depth (positive: energy leaving the domain).
   double outlet_heat_flow() const noexcept { return outlet_heat_flow_; }
 
+  /// Euclidean norm of the fluid temperature DoF vector at convergence (the
+  /// inactive Stokes entries are zero), for cross-backend verification.
+  double temperature_l2_norm() const noexcept { return temperature_l2_norm_; }
+
   /// Net heat flow through the outer boundary of the coupled problem
   /// (advective and conductive fluid terms, conductive solid terms), in W per
   /// unit depth. It vanishes in steady state up to the discretization error
@@ -154,6 +158,7 @@ private:
   double interface_flux_residual_ = 0.0;
   double inlet_heat_flow_ = 0.0;
   double outlet_heat_flow_ = 0.0;
+  double temperature_l2_norm_ = 0.0;
   double energy_imbalance_ = 0.0;
   double velocity_l2_norm_ = 0.0;
   double pressure_l2_norm_ = 0.0;
