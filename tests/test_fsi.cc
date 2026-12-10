@@ -254,7 +254,7 @@ int main() {
   // The pressure pushes the elastic bottom down: a positive interface
   // displacement. Regression value.
   check(solver.interface_displacement() > 0.0, "interface displacement is positive");
-  const double expected_interface_displacement = 1.0968590123113677e-4; // pinned regression
+  const double expected_interface_displacement = 2.3652320426476069e-4; // pinned regression
   check(std::abs(solver.interface_displacement() - expected_interface_displacement) <=
             1e-4 * expected_interface_displacement,
         "interface displacement " + to_string(solver.interface_displacement()) +

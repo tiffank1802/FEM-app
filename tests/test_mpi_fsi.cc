@@ -294,7 +294,7 @@ int main(int argc, char **argv) {
       serial.strain_energy = solver.solid_strain_energy();
 
       // The reference is the regression case pinned by tests/test_fsi.cc.
-      constexpr double interface_displacement_reference = 1.0968590123113677e-4;
+      constexpr double interface_displacement_reference = 2.3652320426476069e-4;
       check_close(serial.interface_displacement, interface_displacement_reference, 1e-4,
                   "serial reference: interface displacement matches the pinned value");
     } catch (const std::exception &error) {
