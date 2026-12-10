@@ -3,7 +3,7 @@
   "name": "FEM modules",
   "version": "0.1.0",
   "description": "Prepare finite-element studies from a SolidCraft design: exports STEP and writes study files the FEM sidecar solver picks up.",
-  "capabilities": ["commands@0.2", "ui@0.1"],
+  "capabilities": ["commands@0.2", "ui@0.1", "storage@0.1"],
   "runtime": {
     "module": "fem-modules.wasm",
     "entries": [
@@ -302,7 +302,12 @@
               {"widget": {"text": "Name the study, choose a module, then create it."}},
               {"widget": {"form": {"bind": "/study", "fields": [
                 {"key": "module", "label": "Module", "kind": "choice", "choices": ["Static structural", "Modal", "Thermal", "Fluid dynamics", "Electromagnetics", "Acoustics", "Multiphysics", "Optimization"], "on_change": "create-study"},
-                {"key": "study_name", "label": "Study name", "kind": "text", "choices": [], "on_change": "create-study"}
+                {"key": "study_name", "label": "Study name", "kind": "text", "choices": [], "on_change": "create-study"},
+                {"key": "mesh_path", "label": "Mesh file", "kind": "text", "choices": [], "on_change": "create-study"},
+                {"key": "material", "label": "Material", "kind": "text", "choices": [], "on_change": "create-study"},
+                {"key": "material_properties", "label": "Material properties", "kind": "text", "choices": [], "on_change": "create-study"},
+                {"key": "boundary_conditions", "label": "Boundary conditions", "kind": "text", "choices": [], "on_change": "create-study"},
+                {"key": "solver_parameters", "label": "Solver parameters", "kind": "text", "choices": [], "on_change": "create-study"}
               ]}}},
               {"widget": {"toolbar": [{"label": "Create study", "entry": "create-study"}]}},
               {"widget": {"text": "Writes <study>.step and <study>.study.json to the granted folder."}},
@@ -344,7 +349,12 @@
               {"widget": {"text": "Choose a module and name the study. Changing a field creates the study with that value."}},
               {"widget": {"form": {"bind": "/study", "fields": [
                 {"key": "module", "label": "Module", "kind": "choice", "choices": ["Static structural", "Modal", "Thermal", "Fluid dynamics", "Electromagnetics", "Acoustics", "Multiphysics", "Optimization"], "on_change": "create-study"},
-                {"key": "study_name", "label": "Study name", "kind": "text", "choices": [], "on_change": "create-study"}
+                {"key": "study_name", "label": "Study name", "kind": "text", "choices": [], "on_change": "create-study"},
+                {"key": "mesh_path", "label": "Mesh file", "kind": "text", "choices": [], "on_change": "create-study"},
+                {"key": "material", "label": "Material", "kind": "text", "choices": [], "on_change": "create-study"},
+                {"key": "material_properties", "label": "Material properties", "kind": "text", "choices": [], "on_change": "create-study"},
+                {"key": "boundary_conditions", "label": "Boundary conditions", "kind": "text", "choices": [], "on_change": "create-study"},
+                {"key": "solver_parameters", "label": "Solver parameters", "kind": "text", "choices": [], "on_change": "create-study"}
               ]}}},
               {"widget": {"button": {"label": "Create study", "icon": null, "entry": "create-study"}}},
               {"widget": {"toolbar": [{"label": "Refresh results", "entry": "refresh-results"}]}},
@@ -417,7 +427,8 @@
         }
       ]
     },
-    "commands": ["file.export_step"],
+    "commands": ["file.export_step", "storage.get", "storage.set", "storage.patch"],
+    "data_format": 1,
     "limits": {"fuel": 10000000, "memory_mib": 64, "deadline_ms": 5000},
     "permissions": {
       "files": [{"name": "fem-studies", "read": true, "write": true}],

@@ -1,0 +1,9 @@
+{
+  "entry": "workspace-enter",
+  "description": "A stored document that is not the state this plugin writes is kept unchanged; the workspace starts empty.",
+  "design": "box-malformed.sc",
+  "params": {"workspace": "simulation"},
+  "expect": {
+    "reply": {"result": {"workspace": "simulation", "entered": true, "modules": 8, "state": "malformed", "module": "Static structural", "study_name": "static-structural"}}
+  }
+}

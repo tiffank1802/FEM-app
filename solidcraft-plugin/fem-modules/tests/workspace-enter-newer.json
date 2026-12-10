@@ -1,0 +1,9 @@
+{
+  "entry": "workspace-enter",
+  "description": "Data saved in a newer format than this plugin writes is kept unchanged; the workspace starts empty.",
+  "design": "box-newer.sc",
+  "params": {"workspace": "simulation"},
+  "expect": {
+    "reply": {"result": {"workspace": "simulation", "entered": true, "modules": 8, "state": "unsupported", "module": "Static structural", "study_name": "static-structural"}}
+  }
+}

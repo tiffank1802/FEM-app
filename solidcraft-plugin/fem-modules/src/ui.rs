@@ -36,6 +36,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use crate::host::{self, PluginError};
 use crate::json;
+use crate::state::{self, WorkspaceState};
 
 const UI_VERSION: u32 = 1;
 const PANEL_ID: &str = "fem-simulation";
@@ -209,6 +210,41 @@ const STUDY_FIELDS: &[FieldSpec] = &[
     FieldSpec {
         key: "study_name",
         label: "Study name",
+        kind: FIELD_TEXT,
+        choices: &[],
+        on_change: Some(CREATE_STUDY),
+    },
+    FieldSpec {
+        key: "mesh_path",
+        label: "Mesh file",
+        kind: FIELD_TEXT,
+        choices: &[],
+        on_change: Some(CREATE_STUDY),
+    },
+    FieldSpec {
+        key: "material",
+        label: "Material",
+        kind: FIELD_TEXT,
+        choices: &[],
+        on_change: Some(CREATE_STUDY),
+    },
+    FieldSpec {
+        key: "material_properties",
+        label: "Material properties",
+        kind: FIELD_TEXT,
+        choices: &[],
+        on_change: Some(CREATE_STUDY),
+    },
+    FieldSpec {
+        key: "boundary_conditions",
+        label: "Boundary conditions",
+        kind: FIELD_TEXT,
+        choices: &[],
+        on_change: Some(CREATE_STUDY),
+    },
+    FieldSpec {
+        key: "solver_parameters",
+        label: "Solver parameters",
         kind: FIELD_TEXT,
         choices: &[],
         on_change: Some(CREATE_STUDY),
@@ -771,9 +807,23 @@ fn simulation_workspace() -> Vec<u8> {
 // Panel data
 // ---------------------------------------------------------------------------
 
+/// The module label for an entry id, as the Study form's choice field shows it.
+fn module_label(entry: &str) -> Option<&'static str> {
+    CATEGORIES
+        .iter()
+        .flat_map(|category| category.modules.iter())
+        .find(|module| module.entry == entry)
+        .map(|module| module.label)
+}
+
 /// Fill every workspace panel when the workspace opens. The host calls it as
 /// a read-only entry with `{"workspace": "simulation"}`; it updates only this
 /// plugin's own panels.
+///
+/// It reads the state saved in the design (capability `storage@0.1`) and fills
+/// the Study form and Results list with it. A new design, an older document, a
+/// malformed one or one from a newer plugin each get a message, and the last
+/// two are left untouched in the design.
 pub fn workspace_enter(workspace: &str) -> Result<String, PluginError> {
     let mut modules = Vec::new();
     let mut index = 0usize;
@@ -785,18 +835,84 @@ pub fn workspace_enter(workspace: &str) -> Result<String, PluginError> {
         }
     }
     host::ui_set_data(MODULES_PANEL, &modules)?;
+
+    let (restored, status, note) = match state::load() {
+        Ok(state::Loaded::Current(saved)) if module_label(&saved.module).is_some() => {
+            (Some(saved), "restored", String::from("Restored the Simulation state saved in this design."))
+        }
+        Ok(state::Loaded::Current(_)) => (
+            None,
+            "unsupported",
+            String::from(
+                "The saved Simulation state names a module this version does not have: it is kept unchanged and the workspace starts empty.",
+            ),
+        ),
+        Ok(state::Loaded::Older(saved)) if module_label(&saved.module).is_some() => (
+            Some(saved),
+            "older",
+            String::from("The saved Simulation state is in an older format: its known fields were restored."),
+        ),
+        Ok(state::Loaded::Older(_)) => (
+            None,
+            "older",
+            String::from("The saved Simulation state is in an older format: its module is unknown, so the workspace starts empty."),
+        ),
+        Ok(state::Loaded::Empty) => (
+            None,
+            "empty",
+            String::from("No saved Simulation state in this design: the fields start from the module defaults."),
+        ),
+        Ok(state::Loaded::Unsupported) => (
+            None,
+            "unsupported",
+            String::from(
+                "The Simulation state was saved by a newer version of the plugin: it is kept unchanged and the workspace starts empty.",
+            ),
+        ),
+        Ok(state::Loaded::Malformed) => (
+            None,
+            "malformed",
+            String::from("The saved Simulation state is malformed: it is kept unchanged and the workspace starts empty."),
+        ),
+        Err(error) => (
+            None,
+            "unavailable",
+            format!("The saved Simulation state could not be read: {error}"),
+        ),
+    };
+
+    let default_module = MODULE_CHOICES[0];
+    let empty = WorkspaceState::default();
+    let saved = restored.as_ref().unwrap_or(&empty);
+    let module = module_label(&saved.module).unwrap_or(default_module);
+    let study_name = if saved.study_name.is_empty() {
+        String::from("static-structural")
+    } else {
+        saved.study_name.clone()
+    };
     host::ui_set_data(
         STUDY_PANEL,
         &[
-            host::Datum::text("/study/module", MODULE_CHOICES[0]),
-            host::Datum::text("/study/study_name", "static-structural"),
+            host::Datum::text("/study/module", module),
+            host::Datum::text("/study/study_name", &study_name),
+            host::Datum::text("/study/mesh_path", &saved.mesh_path),
+            host::Datum::text("/study/material", &saved.material),
+            host::Datum::text("/study/material_properties", &saved.material_properties),
+            host::Datum::text("/study/boundary_conditions", &saved.boundary_conditions),
+            host::Datum::text("/study/solver_parameters", &saved.solver_parameters),
         ],
     )?;
+
+    let result_line = if saved.last_result.is_empty() {
+        String::from("No solver output read in this session.")
+    } else {
+        format!("Last study queued: {}", saved.last_result)
+    };
     host::ui_set_data(
         RESULTS_PANEL,
         &[
             host::Datum::number("/solve/progress", 0.0),
-            host::Datum::text("/results/0/label", "No solver output read in this session."),
+            host::Datum::text("/results/0/label", result_line),
         ],
     )?;
     host::ui_set_data(
@@ -806,19 +922,23 @@ pub fn workspace_enter(workspace: &str) -> Result<String, PluginError> {
                 "/messages/0/label",
                 format!("Entered the Simulation workspace ({workspace})."),
             ),
+            host::Datum::text("/messages/1/label", note),
             host::Datum::text(
-                "/messages/1/label",
+                "/messages/2/label",
                 "Studies go to fem-studies/<study>.study.json in the granted folder.",
             ),
             host::Datum::text(
-                "/messages/2/label",
+                "/messages/3/label",
                 "The FEM sidecar solves them; the plugin never starts it.",
             ),
         ],
     )?;
     Ok(format!(
-        "{{\"workspace\":{},\"entered\":true,\"modules\":{index}}}",
-        json::quoted(workspace)
+        "{{\"workspace\":{},\"entered\":true,\"modules\":{index},\"state\":{},\"module\":{},\"study_name\":{}}}",
+        json::quoted(workspace),
+        json::quoted(status),
+        json::quoted(module),
+        json::quoted(&study_name),
     ))
 }
 
@@ -865,6 +985,36 @@ pub fn note_study(study: &str, module: &str) {
             format!("Queued {study} for module {module}."),
         )],
     );
+}
+
+/// The state saved in the design, for filling fields a caller left out. Best
+/// effort: an absent or unreadable document is none, never an error.
+pub fn saved_state() -> Option<WorkspaceState> {
+    match state::load() {
+        Ok(state::Loaded::Current(saved)) | Ok(state::Loaded::Older(saved)) => Some(saved),
+        _ => None,
+    }
+}
+
+/// Keep the state of the last study in the design's plugin storage. Best
+/// effort: the study file is already written, so a storage refusal is only
+/// reported in the Messages panel, never as a failed study. Returns what
+/// happened to the saved document, for the entry's reply.
+pub fn remember_study(saved: &WorkspaceState) -> &'static str {
+    let (message, status) = match state::save(saved) {
+        Ok(state::Saved::Written) => (String::from("Saved the Simulation state in the design."), "written"),
+        Ok(state::Saved::Patched) => (String::from("Updated the Simulation state in the design."), "patched"),
+        Ok(state::Saved::KeptNewer) => (
+            String::from("The design keeps Simulation data from a newer plugin version: it was left unchanged."),
+            "kept-newer",
+        ),
+        Err(error) => (format!("The Simulation state was not saved: {error}"), "failed"),
+    };
+    let _ = host::ui_set_data(
+        MESSAGES_PANEL,
+        &[host::Datum::text("/messages/1/label", message)],
+    );
+    status
 }
 
 fn panel(area: &mut Area, id: &str, title: &str, zones: &[u8], layout: &[u8]) {
