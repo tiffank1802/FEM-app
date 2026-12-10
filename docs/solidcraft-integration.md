@@ -175,8 +175,9 @@ The result document is the same shape the watcher writes, with `id` instead of
   stays responsive while a solve runs.
 
 The web build of the UI uses this API: `RemoteFemService` posts the study and
-reads the result back (see `ui/web/README.md`). The HTTP server and the native
-test's client come from the vendored cpp-httplib (`third_party/httplib`).
+receives the result document back through its submission callback (see
+`ui/web/README.md`). The HTTP server, the native client of the UI service and
+its test come from the vendored cpp-httplib (`third_party/httplib`).
 
 ## The plugin is not the solver
 

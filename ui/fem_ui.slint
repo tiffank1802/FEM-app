@@ -32,6 +32,7 @@ export component MainWindow inherits Window {
     in-out property <string> details-kind: "project";
     in-out property <[DetailField]> details-fields;
     in-out property <string> details-study-id: "";
+    in-out property <string> details-mesh-path: "";
 
     in-out property <string> status: "Ready";
     in-out property <bool> busy: false;
@@ -52,6 +53,8 @@ export component MainWindow inherits Window {
     callback node-selected(string);
     callback step-selected(string);
     callback load-results();
+    callback submit-study();
+    callback mesh-path-set(string);
     callback remove-study(string);
 
     VerticalLayout {
@@ -175,6 +178,8 @@ export component MainWindow inherits Window {
                 kind: details-kind;
                 fields: details-fields;
                 study-id: details-study-id;
+                busy: root.busy;
+                mesh-path <=> root.details-mesh-path;
                 result-path <=> root.result-path;
                 result-backend: root.result-backend;
                 result-status: root.result-status;
@@ -183,6 +188,12 @@ export component MainWindow inherits Window {
                 result-error: root.result-error;
                 load-results => {
                     root.load-results();
+                }
+                submit-study => {
+                    root.submit-study();
+                }
+                mesh-path-set(path) => {
+                    root.mesh-path-set(path);
                 }
                 remove-study(id) => {
                     root.remove-study(id);

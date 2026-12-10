@@ -144,6 +144,7 @@ struct Details {
   std::string subtitle;
   std::string kind = "project";
   std::string study_id;
+  std::string mesh_path;
   std::vector<DetailField> fields;
 };
 
@@ -171,6 +172,7 @@ Details details_for(const fem::Project &project, const std::string &node) {
 
   const fem::ModuleInfo &module = fem::module_info(entry->module);
   details.study_id = entry->id;
+  details.mesh_path = entry->study.mesh_path;
 
   if (reference.kind == NodeRef::Kind::study) {
     details.title = entry->name;
@@ -239,6 +241,7 @@ void refresh_details(MainWindow &window, const fem::Project &project,
   window.set_details_subtitle(slint::SharedString(details.subtitle));
   window.set_details_kind(slint::SharedString(details.kind));
   window.set_details_study_id(slint::SharedString(details.study_id));
+  window.set_details_mesh_path(slint::SharedString(details.mesh_path));
   window.set_details_fields(
       std::make_shared<slint::VectorModel<DetailField>>(details.fields));
 }
@@ -312,6 +315,11 @@ int main(int argc, char **argv) {
   window->set_status(slint::SharedString("Ready"));
 
   const auto select_node = [&](const std::string &node) {
+    // A submitted study owns the service until it reports a terminal state:
+    // changing the selection would reset the pending response.
+    if (window->get_busy()) {
+      return;
+    }
     selected_node = node;
     window->set_selected_node(slint::SharedString(node));
     const NodeRef reference = parse_node(node);
@@ -401,6 +409,83 @@ int main(int argc, char **argv) {
     refresh_project(*window, project);
     refresh_details(*window, project, selected_node);
     refresh_log(*window, log_lines);
+  });
+
+  window->on_mesh_path_set([&](const slint::SharedString &path) {
+    fem::StudyEntry *entry = project.find_study(project.active_study());
+    if (entry == nullptr) {
+      return;
+    }
+    entry->study.mesh_path = std::string(path);
+    append_log(log_lines, "action", "Mesh file set: " + entry->study.mesh_path);
+    refresh_details(*window, project, selected_node);
+    refresh_log(*window, log_lines);
+    window->set_status(slint::SharedString("Mesh file set"));
+  });
+
+  // Submit study posts the active study to the sidecar and mirrors its
+  // progress into the Results panel.
+  window->on_submit_study([&]() {
+    if (window->get_busy()) {
+      return;
+    }
+    const fem::StudyEntry *entry = project.find_study(project.active_study());
+    if (entry == nullptr) {
+      window->set_status("Select a study first");
+      return;
+    }
+    fem::Study study = entry->study;
+    study.module = entry->module;
+    if (study.mesh_path.empty()) {
+      const std::string message = "Set a mesh file for the study first";
+      window->set_status(slint::SharedString(message));
+      append_log(log_lines, "warn", message);
+      refresh_log(*window, log_lines);
+      return;
+    }
+
+    window->set_busy(true);
+    window->set_result_backend("-");
+    window->set_result_status("pending");
+    window->set_result_iterations("-");
+    window->set_result_outputs(std::make_shared<slint::VectorModel<slint::SharedString>>());
+    window->set_result_error("");
+    window->set_status("Submitting study...");
+    append_log(log_lines, "action", "Submit study: " + entry->name);
+    refresh_log(*window, log_lines);
+
+    const std::string study_name = entry->name;
+    fem->submit_study(study, [&, study_name](const StudySubmission &update) {
+      // The transport may call this from the fetch callback (web) or from
+      // this thread (native). Never touch the window here: post the update
+      // to the Slint event loop instead.
+      slint::invoke_from_event_loop([&, update, study_name]() {
+        window->set_result_status(slint::SharedString(update.state));
+        window->set_result_backend(
+            slint::SharedString(update.backend.empty() ? "-" : update.backend));
+        window->set_result_iterations(slint::SharedString(
+            update.has_iterations ? std::to_string(update.iterations) : "-"));
+        std::vector<slint::SharedString> outputs;
+        outputs.reserve(update.outputs.size());
+        for (const std::string &output : update.outputs) {
+          outputs.emplace_back(output);
+        }
+        window->set_result_outputs(
+            std::make_shared<slint::VectorModel<slint::SharedString>>(outputs));
+        window->set_result_error(slint::SharedString(update.error));
+
+        std::string message = "Study " + study_name + ": " + update.state;
+        if (!update.error.empty()) {
+          message += " - " + update.error;
+        }
+        window->set_status(slint::SharedString(message));
+        append_log(log_lines, update.state == "failed" ? "error" : "info", message);
+        refresh_log(*window, log_lines);
+        if (update.state == "done" || update.state == "failed") {
+          window->set_busy(false);
+        }
+      });
+    });
   });
 
   window->on_open_step([&]() {

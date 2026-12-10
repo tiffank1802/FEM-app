@@ -30,7 +30,7 @@ ui/
   job_runner.h/.cc          worker thread + UI-thread completion posting
   main.cc                   C++ entry point: project model -> window, callbacks -> FemService
   test_stub_fem_service.cc  contract test for the stub
-  test_remote_fem_service.cc  contract test for the web stub
+  test_remote_fem_service.cc  document and HTTP transport test for the remote service
   test_result_summary.cc    tests for the result summary reader
   web/                      Emscripten page and build notes
 ```
@@ -96,8 +96,10 @@ on every backend:
 - The web build of `fem_ui` (Emscripten) compiles
   `fem_service_factory_web.cc` and gets `RemoteFemService`
   (`ui/remote_fem_service.h`), which forwards the study to a `fem_sidecar`
-  running the solver over HTTP. The fetch call exists only in the WASM build;
-  native builds keep the stub messages, which the contract test exercises.
+  running the solver over HTTP. In the WASM build the request is an
+  asynchronous `fetch`; on native builds the same class uses the vendored
+  cpp-httplib client, so the contract test drives it against a fake sidecar
+  without a browser.
 
 Calls are synchronous, so the service must return quickly; the solver runs on
 a `JobRunner` worker thread and reports progress, as described in
@@ -225,6 +227,14 @@ error is shown in the panel, the log and the status bar.
 `tests/data/result.json` (done) and `tests/data/result_failed.json` (failed) are
 the fixtures; `ui/test_result_summary.cc` covers both plus malformed JSON,
 missing fields and wrong types (label `ui`).
+
+The Results step also carries the sidecar submission flow: a mesh-file
+`LineEdit` (written into the active study), a **Submit study** button that POSTs
+the active project study through `FemService::submit_study`, and the same
+`result-*` fields showing the response (`pending` -> `running` -> `done` or
+`failed`). The transport callback is never allowed to touch the window: it is
+posted with `slint::invoke_from_event_loop`. The async contract and the browser
+caveats are in `ui/web/README.md`.
 
 ## Platform strategy
 
