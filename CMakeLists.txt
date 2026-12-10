@@ -44,6 +44,11 @@ target_link_libraries(fem_study PUBLIC fem_contracts fem_modules)
 add_library(fem_project src/project/project.cc)
 target_link_libraries(fem_project PUBLIC fem_contracts fem_modules)
 
+# Headless workbench API: owns the open project and the command surface that
+# the desktop UI, the web UI, the sidecar and MCP clients all share.
+add_library(fem_api src/api/workbench_service.cc)
+target_link_libraries(fem_api PUBLIC fem_commands fem_contracts fem_modules fem_project)
+
 add_library(fem_materials src/materials/material_card.cc)
 target_link_libraries(fem_materials PUBLIC fem_contracts)
 
@@ -142,6 +147,11 @@ if(BUILD_TESTING)
   target_link_libraries(test_project PRIVATE fem_project)
   add_test(NAME project.model COMMAND test_project)
   set_tests_properties(project.model PROPERTIES LABELS "contracts")
+
+  add_executable(test_workbench_service tests/test_workbench_service.cc)
+  target_link_libraries(test_workbench_service PRIVATE fem_api)
+  add_test(NAME api.workbench_service COMMAND test_workbench_service)
+  set_tests_properties(api.workbench_service PROPERTIES LABELS "contracts")
 
   add_executable(test_study_runner tests/test_study_runner.cc)
   target_link_libraries(test_study_runner PRIVATE fem_runtime)
