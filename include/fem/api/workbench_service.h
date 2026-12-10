@@ -10,11 +10,12 @@ namespace fem {
 /// Headless workbench: the open project plus the command surface.
 ///
 /// The service owns one Project and one CommandRegistry and registers the
-/// project/study commands of the UX/API roadmap. Every command takes a JSON
-/// document and returns a JSON document (parsed with fem/io/json.h); user
-/// errors are reported as CommandResult errors instead of escaping the
-/// registry, so the same commands can be driven from the desktop UI, the web
-/// UI, the sidecar or an MCP client.
+/// project, study, result, mesh, material, boundary, solver and verification
+/// commands of the UX/API roadmap. Every command takes a JSON document and
+/// returns a JSON document (parsed with fem/io/json.h); user errors are
+/// reported as CommandResult errors instead of escaping the registry, so the
+/// same commands can be driven from the desktop UI, the web UI, the sidecar or
+/// an MCP client.
 ///
 /// The project document itself is serialised by Project::to_json() and
 /// Project::from_json(), so the command output stays identical to the file
@@ -49,6 +50,12 @@ private:
   CommandResult study_delete(const std::string &input);
   CommandResult study_activate(const std::string &input);
   CommandResult study_list(const std::string &input);
+  CommandResult result_summary(const std::string &input);
+  CommandResult mesh_inspect(const std::string &input);
+  CommandResult material_assign(const std::string &input);
+  CommandResult bc_edit(const std::string &input);
+  CommandResult solver_schema(const std::string &input);
+  CommandResult verification_status(const std::string &input);
 
   Project project_;
   std::string path_;

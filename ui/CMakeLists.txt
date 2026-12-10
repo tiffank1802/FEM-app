@@ -55,14 +55,12 @@ add_library(fem_ui_service STATIC
   stub_fem_service.h
   remote_fem_service.cc
   remote_fem_service.h
-  result_summary.cc
-  result_summary.h
 )
 target_include_directories(fem_ui_service PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-# result_summary.cc parses with the header-only fem/io/json.h reader;
-# remote_fem_service.cc serialises the study it posts with fem_study, and the
-# native transport uses the vendored cpp-httplib client.
-target_link_libraries(fem_ui_service PUBLIC fem_contracts fem_study)
+# The result summary reader lives in fem_results so the workbench API and the
+# UI share one parser; remote_fem_service.cc serialises the study it posts with
+# fem_study, and the native transport uses the vendored cpp-httplib client.
+target_link_libraries(fem_ui_service PUBLIC fem_contracts fem_results fem_study)
 if(NOT EMSCRIPTEN)
   target_link_libraries(fem_ui_service PRIVATE fem_httplib)
 endif()

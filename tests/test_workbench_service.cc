@@ -83,9 +83,11 @@ int main() {
   const std::string saved_path = (directory / "saved.femproj").string();
 
   const char *const command_ids[] = {
-      "project.create", "project.open", "project.save", "project.rename", "project.info",
-      "study.create",   "study.clone", "study.rename", "study.delete", "study.activate",
-      "study.list",
+      "project.create", "project.open",   "project.save",    "project.rename",
+      "project.info",   "study.create",   "study.clone",     "study.rename",
+      "study.delete",   "study.activate", "study.list",      "result.summary",
+      "mesh.inspect",   "material.assign", "bc.edit",        "solver.schema",
+      "verification.status",
   };
 
   // Happy path: create, add studies, save, reopen, clone, rename, activate,
@@ -93,7 +95,7 @@ int main() {
   {
     fem::WorkbenchService service;
 
-    check(service.commands().size() == 11, "eleven project/study commands are registered");
+    check(service.commands().size() == 17, "seventeen commands are registered");
     for (const char *id : command_ids) {
       check(service.commands().has(id), std::string("command registered: ") + id);
     }

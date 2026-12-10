@@ -26,14 +26,16 @@ ui/
   stub_fem_service.h/.cc    status-only backend used until the solver lands
   remote_fem_service.h/.cc  web backend: forwards studies to fem_sidecar over HTTP
   local_fem_service.h/.cc   deal.II-backed backend (mesh metadata + linear elasticity)
-  result_summary.h/.cc      reader for the sidecar <study>.result.json
   job_runner.h/.cc          worker thread + UI-thread completion posting
   main.cc                   C++ entry point: project model -> window, callbacks -> FemService
   test_stub_fem_service.cc  contract test for the stub
   test_remote_fem_service.cc  document and HTTP transport test for the remote service
-  test_result_summary.cc    tests for the result summary reader
   web/                      Emscripten page and build notes
 ```
+
+The result summary reader (`<fem/results/result_summary.h>`) lives in
+`src/results` so the workbench API and the UI share one parser;
+`ui/test_result_summary.cc` still covers it (label `ui`).
 
 The layout and the project model are described in `docs/ansys-ui.md`.
 
@@ -213,9 +215,9 @@ The Results step of the details panel shows the outcome of a solved study. The
 study path, backend id, status (`done`/`failed`), an optional iteration count,
 the output files and, on failure, an error message.
 
-`result_summary.h/.cc` reads that document with the workbench JSON reader
-(`fem/io/json.h`): `result_summary_from_json(std::istream&)` and
-`result_summary_from_file(path)`. Malformed JSON, a missing required field
+`fem/results/result_summary.h` reads that document with the workbench JSON
+reader (`fem/io/json.h`): `fem::result_summary_from_json(std::istream&)` and
+`fem::result_summary_from_file(path)`. Malformed JSON, a missing required field
 (`study`, `backend`, `status`, `outputs`) and wrong field types are rejected
 with a `std::runtime_error`; `iterations` and `error` are optional.
 

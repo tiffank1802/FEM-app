@@ -1,4 +1,4 @@
-#include "result_summary.h"
+#include <fem/results/result_summary.h>
 
 #include <fem/io/json.h>
 
@@ -9,9 +9,11 @@
 #include <stdexcept>
 #include <string>
 
+namespace fem {
+
 namespace {
 
-using fem::detail::JsonValue;
+using detail::JsonValue;
 
 const JsonValue &require_object(const JsonValue &value) {
   if (value.type != JsonValue::Type::Object) {
@@ -21,7 +23,7 @@ const JsonValue &require_object(const JsonValue &value) {
 }
 
 const JsonValue &require_member(const JsonValue &object, const char *key) {
-  const JsonValue *member = fem::detail::find_member(object, key);
+  const JsonValue *member = detail::find_member(object, key);
   if (member == nullptr) {
     throw std::runtime_error(std::string("result JSON: missing field '") + key + "'");
   }
@@ -45,7 +47,7 @@ ResultSummary result_summary_from_json(std::istream &input) {
     throw std::runtime_error("result JSON: failed to read input");
   }
 
-  const JsonValue document = fem::detail::JsonParser(buffer.str()).parse_document();
+  const JsonValue document = detail::JsonParser(buffer.str()).parse_document();
   const JsonValue &object = require_object(document);
 
   ResultSummary summary;
@@ -53,7 +55,7 @@ ResultSummary result_summary_from_json(std::istream &input) {
   summary.backend = require_string(object, "backend");
   summary.status = require_string(object, "status");
 
-  if (const JsonValue *iterations = fem::detail::find_member(object, "iterations")) {
+  if (const JsonValue *iterations = detail::find_member(object, "iterations")) {
     if (iterations->type != JsonValue::Type::Number) {
       throw std::runtime_error("result JSON: field 'iterations' must be a number");
     }
@@ -77,7 +79,7 @@ ResultSummary result_summary_from_json(std::istream &input) {
     summary.outputs.push_back(entry.string_value);
   }
 
-  if (const JsonValue *error = fem::detail::find_member(object, "error")) {
+  if (const JsonValue *error = detail::find_member(object, "error")) {
     if (error->type != JsonValue::Type::String) {
       throw std::runtime_error("result JSON: field 'error' must be a string");
     }
@@ -98,3 +100,5 @@ ResultSummary result_summary_from_file(const std::string &path) {
     throw std::runtime_error(path + ": " + exception.what());
   }
 }
+
+} // namespace fem

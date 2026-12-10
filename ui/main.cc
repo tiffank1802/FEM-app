@@ -1,10 +1,10 @@
 #include "fem_service_factory.h"
 #include "fem_ui.h"
 #include "job_runner.h"
-#include "result_summary.h"
 
 #include <fem/modules/module_catalog.h>
 #include <fem/project/project.h>
+#include <fem/results/result_summary.h>
 
 #include <slint.h>
 
@@ -559,7 +559,7 @@ int main(int argc, char **argv) {
   window->on_load_results([&]() {
     const std::string path(window->get_result_path());
     try {
-      const ResultSummary summary = result_summary_from_file(path);
+      const fem::ResultSummary summary = fem::result_summary_from_file(path);
       window->set_result_backend(slint::SharedString(summary.backend));
       window->set_result_status(slint::SharedString(summary.status));
       window->set_result_iterations(slint::SharedString(

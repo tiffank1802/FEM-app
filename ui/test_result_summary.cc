@@ -1,4 +1,4 @@
-#include <result_summary.h>
+#include <fem/results/result_summary.h>
 
 #include <iostream>
 #include <sstream>
@@ -6,6 +6,10 @@
 #include <string>
 
 namespace {
+
+using fem::ResultSummary;
+using fem::result_summary_from_file;
+using fem::result_summary_from_json;
 
 int failures = 0;
 

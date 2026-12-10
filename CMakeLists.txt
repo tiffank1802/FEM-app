@@ -44,10 +44,15 @@ target_link_libraries(fem_study PUBLIC fem_contracts fem_modules)
 add_library(fem_project src/project/project.cc)
 target_link_libraries(fem_project PUBLIC fem_contracts fem_modules)
 
+# Reader for the <study>.result.json document the fem_sidecar writes. Shared by
+# the workbench API (result.summary) and the Slint UI results panel.
+add_library(fem_results src/results/result_summary.cc)
+target_link_libraries(fem_results PUBLIC fem_contracts)
+
 # Headless workbench API: owns the open project and the command surface that
 # the desktop UI, the web UI, the sidecar and MCP clients all share.
 add_library(fem_api src/api/workbench_service.cc)
-target_link_libraries(fem_api PUBLIC fem_commands fem_contracts fem_modules fem_project)
+target_link_libraries(fem_api PUBLIC fem_commands fem_contracts fem_materials fem_modules fem_project fem_results)
 
 add_library(fem_materials src/materials/material_card.cc)
 target_link_libraries(fem_materials PUBLIC fem_contracts)
@@ -152,6 +157,15 @@ if(BUILD_TESTING)
   target_link_libraries(test_workbench_service PRIVATE fem_api)
   add_test(NAME api.workbench_service COMMAND test_workbench_service)
   set_tests_properties(api.workbench_service PROPERTIES LABELS "contracts")
+
+  add_executable(test_workbench_slices tests/test_workbench_slices.cc)
+  target_link_libraries(test_workbench_slices PRIVATE fem_api)
+  target_compile_definitions(test_workbench_slices PRIVATE
+    FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+    DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data"
+  )
+  add_test(NAME api.workbench_slices COMMAND test_workbench_slices)
+  set_tests_properties(api.workbench_slices PROPERTIES LABELS "contracts")
 
   add_executable(test_study_runner tests/test_study_runner.cc)
   target_link_libraries(test_study_runner PRIVATE fem_runtime)
