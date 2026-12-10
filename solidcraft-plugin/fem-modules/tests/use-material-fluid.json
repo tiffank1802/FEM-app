@@ -1,0 +1,9 @@
+{
+  "entry": "use-material",
+  "description": "Selects water for a fluid dynamics study: the fluid card carries density and dynamic viscosity.",
+  "design": "box.sc",
+  "params": {"material": "water", "module": "cfd"},
+  "expect": {
+    "reply": {"result": {"material": "water", "category": "Fluids", "module": "cfd", "material_properties": "rho=1000 kg/m3; mu=0.001002 Pa s", "state": "written"}}
+  }
+}

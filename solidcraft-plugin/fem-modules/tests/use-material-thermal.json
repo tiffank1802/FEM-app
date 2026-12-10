@@ -1,0 +1,9 @@
+{
+  "entry": "use-material",
+  "description": "Selects copper for a thermal study: the thermal card carries conductivity, density and specific heat.",
+  "design": "box.sc",
+  "params": {"material": "copper", "module": "thermal"},
+  "expect": {
+    "reply": {"result": {"material": "copper", "category": "Metals", "module": "thermal", "material_properties": "k=401 W/(m K); rho=8960 kg/m3; cp=385 J/(kg K)", "state": "written"}}
+  }
+}

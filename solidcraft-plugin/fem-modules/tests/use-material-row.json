@@ -1,0 +1,9 @@
+{
+  "entry": "use-material",
+  "description": "A Materials list row click selects that row: row 2 of the unfiltered library is aluminium.",
+  "design": "box.sc",
+  "params": {"ui_event": {"panel": "fem-materials", "event": "select", "path": "/materials/library", "row": "2", "value": null}},
+  "expect": {
+    "reply": {"result": {"material": "aluminium", "category": "Metals", "module": "static-structural", "material_properties": "E=69000 MPa; nu=0.33; rho=2700 kg/m3", "state": "written"}}
+  }
+}

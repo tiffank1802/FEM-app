@@ -8,10 +8,16 @@ native FEM sidecar, never in the plugin (see
 
 It also declares a host-drawn **Simulation** panel (`ui@0.1`) and a **Simulation**
 workspace that sits beside SolidCraft's Design, Render and Sheet workspaces.
-The workspace places four plugin panels - Modules (left), Study and Results
-(right) and Messages (bottom) - keeps the host's Browser and History, and adds
-its own ribbon. The plugin ships no UI code; it only describes the UI as data,
-and enter/exit hooks fill the panels through `ui.set-data`.
+The workspace places five plugin panels - Modules and Materials (left), Study
+and Results (right) and Messages (bottom) - keeps the host's Browser and
+History, and adds its own ribbon. The plugin ships no UI code; it only
+describes the UI as data, and enter/exit hooks fill the panels through
+`ui.set-data`.
+
+The Materials panel is backed by an embedded material library: ten
+engineering materials compiled into the plugin, searchable by name or
+category, whose properties fill the Study form with one click
+([Material library](#material-library)).
 
 With `storage@0.1` the workspace also remembers itself: the selected module, the
 study fields and the last queued study are saved in the design's own plugin data
@@ -59,6 +65,17 @@ material and its properties, boundary conditions and solver parameters
 default", so a cleared dialog field never fails. The plugin's defaults apply
 when a field is absent, so a programmatic call may pass `{}`.
 
+Two entries serve the material library:
+
+- `materials` filters the embedded library into the Materials panel. It takes
+  an optional `search` (the panel's Search field runs it on change); an empty
+  search lists every material. The search text is kept in the workspace state,
+  so a row click later maps its index back to the list the user saw.
+- `use-material` fills the Study form's `material` and `material_properties`
+  from the library and saves them in the workspace state. It takes an optional
+  `material` (library name, or a Materials row click) and an optional `module`
+  (the study module whose property card is written, default: the selected one).
+
 Three read-only entries serve the workspace:
 
 - `workspace-enter` fills the workspace panels (module list, study form,
@@ -94,6 +111,7 @@ The Simulation workspace has its own ribbon, three tabs:
 | Simulation | Structures, Thermal, Fluids |
 | More physics | Electromagnetics, Acoustics, Multiphysics, Optimization |
 | Study | Study (`create-study`), Results (`refresh-results`), Workspace (`workspace-enter`, `workspace-exit`) |
+| Materials | Library (`materials`, `use-material`) |
 
 A ribbon name refers to a declared command entry, never to a new command.
 
@@ -154,18 +172,24 @@ The manifest also declares one workspace in `runtime.ui.workspaces`, and
 | Id, name | `simulation`, "Simulation" (shown as `plugin:fem-modules/simulation`) |
 | Icon | `iso_analysis`, from the app's icon registry |
 | Applies to | `part` |
-| Panels | left: Modules (`fem-modules`); right: Study (`fem-study`), Results (`fem-results`); bottom: Messages (`fem-messages`) |
+| Panels | left: Modules (`fem-modules`), Materials (`fem-materials`); right: Study (`fem-study`), Results (`fem-results`); bottom: Messages (`fem-messages`) |
 | Host panels kept | `browser`, `history` (the 3D viewport is host-owned and not a dock panel) |
 | Hooks | `on_enter`: `workspace-enter`; `on_exit`: `workspace-exit` |
 
 On entering, `workspace-enter` fills the panels: the eight modules in
 catalogue order with their status, the Study form's module, study name, mesh
-file, material, boundary conditions and solver parameters, the Results panel's
-default view (pointed at the last queued study's result file when the saved
-state names one) and the handoff messages. The panels bind to that data:
+file, material, boundary conditions and solver parameters, the Materials panel's
+search and filtered library, the Results panel's default view (pointed at the
+last queued study's result file when the saved state names one) and the handoff
+messages. The panels bind to that data:
 
 - **Modules**: an `item-list` on `/modules`; clicking a row runs
   `create-study` for that module.
+- **Materials**: a `form` on `/materials` (the search field, whose change runs
+  `materials`), an `item-list` on `/materials/library` whose row click runs
+  `use-material`, and **Use material** / **Reload library** actions. Rows are
+  grouped by category (Metals, Non-metals, Fluids) and show the category and
+  the material's properties.
 - **Study**: a `form` on `/study` (module choice, study name, mesh file,
   material and properties, boundary conditions, solver parameters) whose
   changes run `create-study`, a **Create study** button, a **Refresh results**
@@ -184,6 +208,45 @@ no `controls` tree, which needs `ui_version` 2.
 Switching workspaces is host UI: `layout.workspace.select` (the command behind
 the switcher) with `{"workspace": "plugin:fem-modules/simulation"}`. The
 workspace is inert data until then; installing the plugin runs no code.
+
+### Material library
+
+The library is compile-time data in [`src/materials.rs`](src/materials.rs):
+ten materials, grouped as the Materials panel lists them, with typical
+room-temperature values. Nothing is read from disk or the network at run time.
+
+| Material | Category | E (MPa) | nu | rho (kg/m3) | k (W/(m K)) | cp (J/(kg K)) | mu (Pa s) |
+|---|---|---:|---:|---:|---:|---:|---:|
+| steel | Metals | 210000 | 0.3 | 7850 | 45 | 470 | - |
+| stainless steel | Metals | 193000 | 0.29 | 8000 | 16 | 500 | - |
+| aluminium | Metals | 69000 | 0.33 | 2700 | 237 | 897 | - |
+| copper | Metals | 110000 | 0.34 | 8960 | 401 | 385 | - |
+| titanium | Metals | 105000 | 0.34 | 4506 | 21.9 | 520 | - |
+| cast iron | Metals | 100000 | 0.26 | 7200 | 52 | 460 | - |
+| concrete | Non-metals | 30000 | 0.2 | 2400 | 1.7 | 880 | - |
+| air | Fluids | - | - | 1.204 | 0.026 | 1005 | 1.81e-5 |
+| water | Fluids | - | - | 1000 | 0.6 | 4182 | 1.002e-3 |
+| oil | Fluids | - | - | 870 | 0.145 | 1900 | 0.03 |
+
+Fluids have no Young's modulus or Poisson ratio: those fields are absent, not
+zero. `aluminum` and `stainless` are accepted as aliases. A name is matched
+ignoring case and surrounding spaces; a search matches a substring of the name
+or the category, so `steel` lists steel and stainless steel, and `fluid` lists
+the three fluids.
+
+`use-material` writes the property card the selected module's solver reads, as
+`name=value; name=value` text:
+
+| Module | Card |
+|---|---|
+| `thermal` | `k=<k> W/(m K); rho=<rho> kg/m3; cp=<cp> J/(kg K)` |
+| `cfd` | `rho=<rho> kg/m3; mu=<mu> Pa s` (`mu` left out for a solid) |
+| `multiphysics` | the structural card, plus `k=<k> W/(m K)` |
+| every other module | `E=<E> MPa; nu=<nu>; rho=<rho> kg/m3` for a solid, `rho=<rho> kg/m3; mu=<mu> Pa s` for a fluid |
+
+For example, steel in a structural study becomes
+`E=210000 MPa; nu=0.3; rho=7850 kg/m3`. `E` is in MPa, as the solver reads it
+(`E=210000` is steel).
 
 ### The result document
 
@@ -232,7 +295,8 @@ The main document is one JSON object:
   "material_properties": "k=401 W/(m K); rho=8960 kg/m3",
   "boundary_conditions": "temperature=80 degC",
   "solver_parameters": "backend=dealii; analysis=steady",
-  "last_result": "saved-study.study.json"
+  "last_result": "saved-study.study.json",
+  "material_search": "copper"
 }
 ```
 
@@ -245,6 +309,7 @@ The main document is one JSON object:
 | `material`, `material_properties` | The material and its `name=value` properties |
 | `boundary_conditions`, `solver_parameters` | The solver input, as `name=value` text |
 | `last_result` | The study document of the last queued study; the sidecar's results sit beside it, and the Results panel points at its `<study>.result.json` |
+| `material_search` | The Materials panel's search text, kept so a row click maps to the filtered list the user saw |
 
 Writes go through `storage.get` and then `storage.set` (a new document, an
 older format or a malformed one) or `storage.patch`, an RFC 7396 merge (a
@@ -324,39 +389,49 @@ $ solidcraft-cli plugin check fem-modules
 fem-modules 0.1.0 (command plugin): no problems
 entry   fem-modules.static-structural (command; fields: boundary_conditions, material, material_properties, mesh_path, solver_parameters, study_name)
 ... (one line per entry, including create-study with module and the study
-     fields, workspace-enter / workspace-exit with workspace and
-     refresh-results with result_path and study_name)
+     fields, materials with search, use-material with material and module,
+     workspace-enter / workspace-exit with workspace and refresh-results with
+     result_path and study_name)
 $ solidcraft-cli plugin test fem-modules
-pass  acoustics, 397 ms
-pass  cfd, 212 ms
-pass  create-study-from-state (create-study), 236 ms
-pass  create-study-stored (create-study), 148 ms
-pass  create-study, 188 ms
-pass  electromagnetics, 182 ms
-pass  modal, 210 ms
-pass  multiphysics, 161 ms
-pass  optimization, 160 ms
-pass  refresh-results, 154 ms
-pass  result-invalid (refresh-results), 140 ms
-pass  result-refresh (refresh-results), 186 ms
-pass  static-structural, 187 ms
-pass  thermal, 301 ms
-pass  workspace-enter-malformed (workspace-enter), 128 ms
-pass  workspace-enter-newer (workspace-enter), 167 ms
-pass  workspace-enter-older (workspace-enter), 115 ms
-pass  workspace-enter-roundtrip (workspace-enter), 163 ms
-pass  workspace-enter-stored (workspace-enter), 139 ms
-pass  workspace-enter, 148 ms
-pass  workspace-exit, 181 ms
-fem-modules 0.1.0: 21 passed, 0 failed, 0 skipped
+pass  acoustics, 57 ms
+pass  cfd, 43 ms
+pass  create-study-from-material (create-study), 41 ms
+pass  create-study-from-state (create-study), 40 ms
+pass  create-study-stored (create-study), 41 ms
+pass  create-study, 40 ms
+pass  electromagnetics, 40 ms
+pass  materials, 36 ms
+pass  modal, 40 ms
+pass  multiphysics, 39 ms
+pass  optimization, 40 ms
+pass  refresh-results, 36 ms
+pass  result-invalid (refresh-results), 37 ms
+pass  result-refresh (refresh-results), 37 ms
+pass  static-structural, 41 ms
+pass  thermal, 42 ms
+pass  use-material-fluid (use-material), 36 ms
+pass  use-material-row (use-material), 37 ms
+pass  use-material-thermal (use-material), 36 ms
+pass  use-material-unknown (use-material), 36 ms
+pass  use-material, 37 ms
+pass  workspace-enter-malformed (workspace-enter), 36 ms
+pass  workspace-enter-material (workspace-enter), 37 ms
+pass  workspace-enter-newer (workspace-enter), 37 ms
+pass  workspace-enter-older (workspace-enter), 37 ms
+pass  workspace-enter-roundtrip (workspace-enter), 36 ms
+pass  workspace-enter-stored (workspace-enter), 37 ms
+pass  workspace-enter, 38 ms
+pass  workspace-exit, 37 ms
+fem-modules 0.1.0: 29 passed, 0 failed, 0 skipped
 ```
 
 `plugin check` validates the manifest, permissions and the component's WIT
 world. `plugin test` installs the package in a scratch folder and runs the
 cases in [`tests/`](tests/) on the real host: each case exports the box design
 and checks the written study file, the workspace cases check the hook replies,
-and the result cases seed the granted folder from
-[`tests/result-grant`](tests/result-grant) and
+the material cases select from the library (`box-material.sc` is a design a
+selection saved its state into), and the result cases seed the granted folder
+from [`tests/result-grant`](tests/result-grant) and
 [`tests/result-invalid-grant`](tests/result-invalid-grant) to read a real
 document and a broken one. Every run converts the panel and workspace
 declarations from `describe` and compares them with the manifest. Both commands
@@ -378,11 +453,12 @@ switch to the **Simulation** workspace from the workspace switcher, or call
 
 ## Known limits
 
-- The workspace state is saved per design and only by a study run: the enter
-  and exit hooks are `read` entries, so merely opening the workspace writes
-  nothing, and a design that never ran a study keeps no data. The state is the
-  last study's, not a draft of the form: a field edited but not committed to a
-  study is not saved.
+- The workspace state is saved per design by a study run or a material
+  selection: the enter and exit hooks are `read` entries, so merely opening the
+  workspace writes nothing, and a design that never ran either keeps no data.
+  The state is the last committed one, not a draft of the form: a field edited
+  but not committed is not saved (the Materials search is the exception: it is
+  kept as it changes so row clicks stay aligned with the filtered list).
 - A plugin entry is one-shot: the plugin cannot watch a solve or display live
   solver state. The Results panel reads the result document when the user
   refreshes it; it shows the file's last state, not a running solve.

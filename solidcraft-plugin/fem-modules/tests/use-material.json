@@ -1,0 +1,9 @@
+{
+  "entry": "use-material",
+  "description": "Selects stainless steel for a structural study: the Study form fields are filled and saved in the design.",
+  "design": "box.sc",
+  "params": {"material": "stainless steel", "module": "static-structural"},
+  "expect": {
+    "reply": {"result": {"material": "stainless steel", "category": "Metals", "module": "static-structural", "material_properties": "E=193000 MPa; nu=0.29; rho=8000 kg/m3", "state": "written"}}
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "entry": "workspace-enter",
+  "description": "A design a material selection wrote its state into (box-material.sc) restores the material fields when the workspace opens.",
+  "design": "box-material.sc",
+  "params": {"workspace": "simulation"},
+  "expect": {
+    "reply": {"result": {"workspace": "simulation", "entered": true, "modules": 8, "state": "restored", "module": "Static structural", "study_name": "static-structural", "material": "stainless steel", "material_properties": "E=193000 MPa; nu=0.29; rho=8000 kg/m3"}}
+  }
+}

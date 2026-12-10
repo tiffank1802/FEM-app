@@ -1,0 +1,9 @@
+{
+  "entry": "materials",
+  "description": "Filters the embedded library by name and keeps the search in the workspace state.",
+  "design": "box.sc",
+  "params": {"search": "alum"},
+  "expect": {
+    "reply": {"result": {"search": "alum", "matches": 1, "total": 10, "materials": ["aluminium"], "state": "written"}}
+  }
+}

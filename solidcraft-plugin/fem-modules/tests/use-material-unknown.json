@@ -1,0 +1,10 @@
+{
+  "entry": "use-material",
+  "description": "A name that is not in the library is refused with the list of known materials.",
+  "design": "box.sc",
+  "params": {"material": "unobtainium"},
+  "expect": {
+    "error": "invalid_input",
+    "message": "unobtainium"
+  }
+}
