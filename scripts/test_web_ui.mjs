@@ -1,11 +1,17 @@
 #!/usr/bin/env node
 /**
- * Headless browser smoke test for the Slint WebAssembly UI.
+ * Headless browser test for the Slint WebAssembly UI.
  *
  * Serves build-web/ui over HTTP, opens index.html in headless Chromium, waits
  * for the WASM app to boot, asserts there are no console errors or page errors,
- * asserts the Slint canvas exists with a non-zero size, and writes a screenshot
- * artifact.
+ * asserts the Slint canvas matches the CSS box, and writes screenshot
+ * artifacts.
+ *
+ * When the build exports the web test hooks (FEM_BUILD_WEB_TEST_HOOKS=ON), it
+ * also starts a fake fem_sidecar (scripts/fake_sidecar.py), points the page at
+ * it and drives the Submit study flow: select the Results step, set the mesh
+ * file, submit, then wait for the asynchronous fetch to reach the UI and assert
+ * the backend, status, iterations and outputs it displays.
  *
  * Usage:
  *   node scripts/test_web_ui.mjs
@@ -17,11 +23,15 @@
  *   FEM_WEB_ARTIFACT_DIR   screenshot output directory
  *                          (default: build-web/web-test-artifacts)
  *   FEM_WEB_BOOT_TIMEOUT_MS boot timeout in milliseconds (default: 120000)
+ *   FEM_WEB_SUBMIT_TIMEOUT_MS timeout for the asynchronous study result
+ *                          (default: 30000)
  *   CDP_ENDPOINT           connect to an already running Chrome over CDP
  *                          instead of launching a browser
  *   CHROME_PATH            executable used when launching a browser
  *   PLAYWRIGHT_CHANNEL     Playwright channel, e.g. "chrome" for system Chrome
+ *   PYTHON                 interpreter that runs the fake sidecar (default: python3)
  */
+import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { createReadStream, existsSync, mkdirSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -35,8 +45,11 @@ const artifactDir = resolve(
   process.env.FEM_WEB_ARTIFACT_DIR ?? "build-web/web-test-artifacts",
 );
 const screenshotPath = join(artifactDir, "fem-ui.png");
+const failedScreenshotPath = join(artifactDir, "fem-ui-submit-failed.png");
 const bootTimeoutMs = Number(process.env.FEM_WEB_BOOT_TIMEOUT_MS ?? 120000);
+const submitTimeoutMs = Number(process.env.FEM_WEB_SUBMIT_TIMEOUT_MS ?? 30000);
 const cdpEndpoint = process.env.CDP_ENDPOINT ?? "";
+const python = process.env.PYTHON ?? "python3";
 
 const MIME_TYPES = {
   ".css": "text/css; charset=utf-8",
@@ -107,6 +120,273 @@ function fail(message) {
   throw new Error(message);
 }
 
+function sleep(milliseconds) {
+  return new Promise((resolvePromise) => setTimeout(resolvePromise, milliseconds));
+}
+
+async function waitFor(predicate, what, timeoutMs = 10000, intervalMs = 50) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await predicate()) {
+      return;
+    }
+    await sleep(intervalMs);
+  }
+  fail(`timed out waiting for ${what}`);
+}
+
+/**
+ * Starts scripts/fake_sidecar.py and resolves once it prints its base URL.
+ * Keeps every stdout line so the test can assert what the browser sent.
+ */
+function startFakeSidecar() {
+  const script = join(repoRoot, "scripts", "fake_sidecar.py");
+  if (!existsSync(script)) {
+    fail(`missing ${script}`);
+  }
+  const child = spawn(python, [script], { stdio: ["ignore", "pipe", "pipe"] });
+  const sidecar = { child, baseUrl: null, lines: [], stderr: "" };
+  sidecar.ready = new Promise((resolvePromise, reject) => {
+    let buffered = "";
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      buffered += chunk;
+      for (let newline = buffered.indexOf("\n"); newline >= 0; newline = buffered.indexOf("\n")) {
+        const line = buffered.slice(0, newline);
+        buffered = buffered.slice(newline + 1);
+        sidecar.lines.push(line);
+        const match = /^listening on (http:\/\/127\.0\.0\.1:\d+)$/.exec(line);
+        if (match) {
+          sidecar.baseUrl = match[1];
+          resolvePromise(sidecar);
+        }
+      }
+    });
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk) => {
+      sidecar.stderr += chunk;
+    });
+    child.once("error", reject);
+    child.once("exit", (code, signal) => {
+      if (sidecar.baseUrl === null) {
+        reject(
+          new Error(
+            `fake sidecar exited before reporting its port (code ${code}, signal ${signal})` +
+              (sidecar.stderr ? `:\n${sidecar.stderr}` : ""),
+          ),
+        );
+      }
+    });
+  });
+  return sidecar;
+}
+
+async function stopFakeSidecar(sidecar) {
+  if (!sidecar || sidecar.child.exitCode !== null || sidecar.child.signalCode !== null) {
+    return;
+  }
+  const exited = new Promise((resolvePromise) => sidecar.child.once("exit", resolvePromise));
+  sidecar.child.kill("SIGTERM");
+  const forceKill = new Promise((resolvePromise) => {
+    const timer = setTimeout(() => {
+      sidecar.child.kill("SIGKILL");
+      resolvePromise();
+    }, 5000);
+    timer.unref();
+  });
+  await Promise.race([exited, forceKill]);
+}
+
+/** Reads the Results panel state through the web test hook. */
+function readResults(page) {
+  return page.evaluate(() => {
+    Module._fem_test_result();
+    return Module.femTestResult;
+  });
+}
+
+/** True when the build exports the hooks the browser test drives. */
+function hasStudyHooks(page) {
+  return page.evaluate(
+    () =>
+      typeof Module._fem_test_submit_study === "function" &&
+      typeof Module._fem_test_seed_study === "function" &&
+      typeof Module._fem_test_result === "function",
+  );
+}
+
+/**
+ * Drives the Submit study flow through the web test hooks and returns the
+ * Results panel state once the asynchronous fetch has been applied.
+ *
+ * Slint draws into a canvas: the page has no DOM nor accessibility tree, so a
+ * widget cannot be clicked or read. The hooks call the same Slint callbacks a
+ * click emits and read the result-* properties the event loop wrote; only the
+ * canvas hit-testing is bypassed (see ui/main.cc).
+ */
+async function submitStudy(page, sidecar) {
+  if (!(await hasStudyHooks(page))) {
+    console.log(
+      "web ui test: study submission scenario skipped: " +
+        "build with -DFEM_BUILD_WEB_TEST_HOOKS=ON to drive it",
+    );
+    return null;
+  }
+
+  await page.evaluate(() => Module._fem_test_select_results());
+  const selected = await readResults(page);
+  if (selected.details_kind !== "results") {
+    fail(`the Results step was not selected: ${JSON.stringify(selected)}`);
+  }
+  if (selected.result_status !== "no results") {
+    fail(`unexpected initial result status: ${selected.result_status}`);
+  }
+
+  const meshPath = "fixtures/3d/plate_from_step.msh";
+  await page.evaluate((path) => {
+    Module.femTestMeshPath = path;
+    Module._fem_test_set_mesh_path();
+  }, meshPath);
+  const afterSetMesh = await readResults(page);
+  if (afterSetMesh.details_mesh_path !== meshPath) {
+    fail(`the mesh path was not stored: ${afterSetMesh.details_mesh_path}`);
+  }
+
+  // The Submit study button posts the project study, which needs materials
+  // and solver parameters the window cannot edit yet.
+  await page.evaluate(() => Module._fem_test_seed_study());
+  await page.evaluate(() => Module._fem_test_submit_study());
+
+  try {
+    await page.waitForFunction(
+      () => {
+        Module._fem_test_result();
+        const state = Module.femTestResult;
+        return state.result_status === "done" || state.result_status === "failed";
+      },
+      undefined,
+      { timeout: submitTimeoutMs, polling: 100 },
+    );
+  } catch (error) {
+    const state = await readResults(page);
+    fail(
+      `${error.message}\nlast Results state: ${JSON.stringify(state)}` +
+        `\nfake sidecar log:\n  ${sidecar.lines.join("\n  ") || "(none)"}`,
+    );
+  }
+
+  const result = await readResults(page);
+  const problems = [];
+  if (result.result_status !== "done") {
+    problems.push(`result status is "${result.result_status}", expected "done"`);
+  }
+  if (result.result_backend !== "fake-elasticity") {
+    problems.push(`result backend is "${result.result_backend}", expected "fake-elasticity"`);
+  }
+  if (result.result_iterations !== "7") {
+    problems.push(`result iterations are "${result.result_iterations}", expected "7"`);
+  }
+  const expectedOutputs = JSON.stringify(["/tmp/fem-fake/1.vtu"]);
+  if (JSON.stringify(result.result_outputs) !== expectedOutputs) {
+    problems.push(
+      `result outputs are ${JSON.stringify(result.result_outputs)}, expected ${expectedOutputs}`,
+    );
+  }
+  if (result.result_error !== "") {
+    problems.push(`result error is "${result.result_error}", expected none`);
+  }
+  if (result.busy) {
+    problems.push("busy was not cleared after the terminal update");
+  }
+
+  // The POST must carry the study built from the active study, with the mesh
+  // path the Set mesh file action stored.
+  await waitFor(
+    () => sidecar.lines.some((line) => line.startsWith("body: ") && line.includes(meshPath)),
+    `the fake sidecar to receive a study with mesh_path ${meshPath}`,
+  );
+
+  // The fake stores the result by id: the GET route returns the same document.
+  const storedResponse = await fetch(`${sidecar.baseUrl}/api/studies/1`);
+  const stored = await storedResponse.json();
+  if (storedResponse.status !== 200 || stored.backend !== "fake-elasticity") {
+    problems.push(
+      `GET /api/studies/1 answered ${storedResponse.status}: ${JSON.stringify(stored)}`,
+    );
+  }
+
+  if (problems.length > 0) {
+    fail(problems.join("\n"));
+  }
+  console.log(
+    `web ui test: study result reached the UI: backend=${result.result_backend} ` +
+      `status=${result.result_status} iterations=${result.result_iterations} ` +
+      `outputs=${JSON.stringify(result.result_outputs)}`,
+  );
+  return result;
+}
+
+/**
+ * Makes the sidecar unreachable and submits again: the rejected fetch must
+ * surface as a failed Results state with the transport error, and clear busy.
+ *
+ * The requests are aborted at the network layer instead of stopping the fake
+ * sidecar: Chrome keeps the connection alive after a successful POST and can
+ * hang on a non-idempotent request to a server that just died.
+ *
+ * Chrome logs the aborted request as a console error; that one expected
+ * network error is filtered out (and consumed) so the final
+ * no-console-errors check still means "nothing unexpected".
+ */
+async function submitStudyUnreachable(page, sidecar, consoleErrors, failedRequests) {
+  const errorsBefore = consoleErrors.length;
+  const failuresBefore = failedRequests.length;
+  await page.route(`${sidecar.baseUrl}/**`, (route) => route.abort("connectionrefused"));
+  await page.evaluate(() => Module._fem_test_submit_study());
+  try {
+    await page.waitForFunction(
+      () => {
+        Module._fem_test_result();
+        return Module.femTestResult.result_status === "failed";
+      },
+      undefined,
+      { timeout: submitTimeoutMs, polling: 100 },
+    );
+  } catch (error) {
+    const state = await readResults(page);
+    fail(`${error.message}\nlast Results state: ${JSON.stringify(state)}`);
+  }
+  const result = await readResults(page);
+
+  const problems = [];
+  if (!result.result_error.includes("did not answer")) {
+    problems.push(`result error is "${result.result_error}", expected the transport error`);
+  }
+  if (result.busy) {
+    problems.push("busy was not cleared after the failed submission");
+  }
+  const unexpected = consoleErrors
+    .slice(errorsBefore)
+    .filter((text) => !/Failed to load resource: net::ERR_/.test(text));
+  if (unexpected.length > 0) {
+    problems.push(`unexpected console errors:\n  ${unexpected.join("\n  ")}`);
+  }
+  // Drop the expected network error: the aborted request is the point.
+  consoleErrors.length = errorsBefore;
+
+  // The aborted request must be the one we made, and it is expected: remove
+  // it from the summary instead of reporting it as a stray failure.
+  const aborted = failedRequests.splice(failuresBefore);
+  if (!aborted.some((entry) => entry.includes(sidecar.baseUrl))) {
+    problems.push(`the aborted sidecar request was not recorded: ${JSON.stringify(aborted)}`);
+  }
+
+  if (problems.length > 0) {
+    fail(problems.join("\n"));
+  }
+  console.log(`web ui test: unreachable sidecar reported in the UI: "${result.result_error}"`);
+}
+
 async function main() {
   for (const required of ["index.html", "fem_ui.js", "fem_ui.wasm"]) {
     if (!existsSync(join(buildDir, required))) {
@@ -123,6 +403,10 @@ async function main() {
   const { port } = server.address();
   const url = `http://127.0.0.1:${port}/index.html`;
   console.log(`web ui test: serving ${buildDir} at ${url}`);
+
+  const sidecar = startFakeSidecar();
+  await sidecar.ready;
+  console.log(`web ui test: fake sidecar at ${sidecar.baseUrl}`);
 
   let browser;
   try {
@@ -143,6 +427,11 @@ async function main() {
     const context = browser.contexts()[0] ?? (await browser.newContext());
     const page = await context.newPage();
     await page.setViewportSize({ width: 1280, height: 720 });
+    // Read by RemoteFemService before the module starts: it points the web UI
+    // at the fake sidecar instead of the default 127.0.0.1:8080.
+    await page.addInitScript((baseUrl) => {
+      window.femApiBaseUrl = baseUrl;
+    }, sidecar.baseUrl);
 
     const consoleErrors = [];
     const consoleWarnings = [];
@@ -168,12 +457,24 @@ async function main() {
 
     await page.goto(url, { waitUntil: "load", timeout: bootTimeoutMs });
 
-    // Slint sizes the canvas from the window once the WASM runtime is up, so a
-    // non-zero backing store is the observable "app booted" signal.
+    // Slint sizes the canvas from the window once the WASM runtime is up, so
+    // the backing store matching the CSS box (times the device pixel ratio)
+    // is the observable "app booted" signal. A bare width > 0 is not enough:
+    // a fresh canvas is already 300x150.
     await page.waitForFunction(
       () => {
         const canvas = document.querySelector("canvas#canvas");
-        return canvas !== null && canvas.width > 0 && canvas.height > 0;
+        if (canvas === null) {
+          return false;
+        }
+        const rect = canvas.getBoundingClientRect();
+        const scale = window.devicePixelRatio || 1;
+        return (
+          rect.width > 0 &&
+          rect.height > 0 &&
+          Math.abs(canvas.width - rect.width * scale) <= 2 &&
+          Math.abs(canvas.height - rect.height * scale) <= 2
+        );
       },
       undefined,
       { timeout: bootTimeoutMs, polling: 100 },
@@ -194,7 +495,23 @@ async function main() {
     });
 
     mkdirSync(artifactDir, { recursive: true });
+
+    console.log(
+      `web ui test: canvas ${metrics.width}x${metrics.height}px ` +
+        `(css ${metrics.clientWidth}x${metrics.clientHeight}px), ` +
+        `WebGL: ${metrics.webgl ?? "none"}, Module.calledRun: ${metrics.moduleCalledRun}`,
+    );
+
+    await submitStudy(page, sidecar);
+
+    // The screenshot is taken after the study so the artifact shows the
+    // Results panel with the values the asynchronous fetch produced.
     await page.screenshot({ path: screenshotPath });
+    if (await hasStudyHooks(page)) {
+      await submitStudyUnreachable(page, sidecar, consoleErrors, failedRequests);
+      await page.screenshot({ path: failedScreenshotPath });
+      console.log(`web ui test: screenshot ${failedScreenshotPath}`);
+    }
 
     const problems = [];
     if (metrics.width <= 0 || metrics.height <= 0) {
@@ -207,11 +524,6 @@ async function main() {
       problems.push(`page errors:\n  ${pageErrors.join("\n  ")}`);
     }
 
-    console.log(
-      `web ui test: canvas ${metrics.width}x${metrics.height}px ` +
-        `(css ${metrics.clientWidth}x${metrics.clientHeight}px), ` +
-        `WebGL: ${metrics.webgl ?? "none"}, Module.calledRun: ${metrics.moduleCalledRun}`,
-    );
     if (consoleWarnings.length > 0) {
       console.log(`web ui test: ${consoleWarnings.length} console warning(s):`);
       for (const warning of consoleWarnings) {
@@ -242,6 +554,7 @@ async function main() {
       // Over CDP this only disconnects; a browser launched here is closed.
       await browser.close().catch(() => {});
     }
+    await stopFakeSidecar(sidecar);
     await new Promise((resolvePromise) => {
       server.close(resolvePromise);
       // Keep-alive sockets from the browser would otherwise hold the server

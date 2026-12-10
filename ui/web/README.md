@@ -8,7 +8,10 @@ Verified with Emscripten 7.0.2 (Homebrew), Rust 1.97.1, CMake 4.5 and Slint
 1.19.1 built from source: `fem_ui.js` and `fem_ui.wasm` are produced and served.
 The page has since been opened in headless Chromium (Playwright, WebGL 2 via
 SwiftShader): the Slint window boots, renders at a non-zero size and logs no
-console or page errors. `scripts/test_web_ui.mjs` automates that check.
+console or page errors. `scripts/test_web_ui.mjs` automates that check and, when
+the build exports its test hooks, also drives a study submission against a fake
+sidecar and reads the result back from the UI (see
+[Headless browser test](#headless-browser-test)).
 
 ## Prerequisites
 
@@ -43,15 +46,23 @@ cmake --build build-web --target fem_ui
 
 Without Ninja, drop `-G Ninja` (the default Makefiles generator works too).
 
+For the browser test that drives a study submission, also pass
+`-DFEM_BUILD_WEB_TEST_HOOKS=ON`: it exports the small JS hooks described below.
+The hooks are off by default and only exist in the web build.
+
 The first build takes several minutes: Cargo compiles Slint and its
 dependencies for `wasm32-unknown-emscripten` (about 6 minutes on an M-series
 Mac). Later builds are incremental.
 
 With `-DFEM_BUILD_WEB=ON` but a native compiler, configuration stops with an
 error instead of producing a broken binary. Do not pass `-fexceptions` or
-`-fwasm-exceptions` yourself: Slint adds `-fwasm-exceptions`, and `run()` hands
-control to the browser through a JavaScript exception, so C++ destructors must
-not tear the window down on the way out.
+`-fwasm-exceptions` yourself: Slint adds `-fwasm-exceptions` to the link, and
+`ui/CMakeLists.txt` adds it at compile time to the one target that needs it
+(`fem_ui_service`, whose response parser catches JSON errors). `main.cc`
+deliberately keeps no unwind tables: `run()` hands control to the browser
+through a JavaScript exception, and if that exception could unwind `main()`,
+the UI state (window, project, service) would be destroyed while the page keeps
+running.
 
 ## Run
 
@@ -79,10 +90,10 @@ hook, or drop FemtoVG from the build with
 ## Headless browser test
 
 `scripts/test_web_ui.mjs` serves `build-web/ui/` on an ephemeral local port,
-opens `index.html` in headless Chromium, waits for the WASM app to boot,
-asserts there are no console errors or page errors, asserts the Slint canvas
-exists with a non-zero size, and writes a screenshot to
-`build-web/web-test-artifacts/fem-ui.png`.
+starts a fake sidecar (`scripts/fake_sidecar.py`), opens `index.html` in
+headless Chromium, waits for the WASM app to boot, asserts there are no console
+errors or page errors, asserts the Slint canvas matches the CSS box, and writes
+screenshots to `build-web/web-test-artifacts/`.
 
 ```sh
 npm install --prefix tooling/web-test
@@ -95,8 +106,9 @@ command and run `PLAYWRIGHT_CHANNEL=chrome node scripts/test_web_ui.mjs`.
 
 Environment overrides: `FEM_WEB_BUILD_DIR` (default `build-web/ui`),
 `FEM_WEB_ARTIFACT_DIR` (default `build-web/web-test-artifacts`),
-`FEM_WEB_BOOT_TIMEOUT_MS` (default `120000`), `CHROME_PATH`,
-`PLAYWRIGHT_CHANNEL` and `CDP_ENDPOINT`.
+`FEM_WEB_BOOT_TIMEOUT_MS` (default `120000`), `FEM_WEB_SUBMIT_TIMEOUT_MS`
+(default `30000`), `CHROME_PATH`, `PLAYWRIGHT_CHANNEL`, `CDP_ENDPOINT` and
+`PYTHON` (the interpreter running the fake sidecar, default `python3`).
 
 `CDP_ENDPOINT` connects to an already running Chrome instead of launching one,
 for sandboxes that forbid starting a browser process. In the Carter agent
@@ -115,6 +127,50 @@ That setup passes: canvas 1360x860 px backed by
 `Module.calledRun` stays `false` by design: Slint's `run()` hands control back
 to the browser by throwing, so Emscripten never reaches its post-`main`
 bookkeeping.
+
+### Study submission scenario
+
+When the build exports the web test hooks
+(`-DFEM_BUILD_WEB_TEST_HOOKS=ON`), the test also proves the asynchronous
+sidecar result reaches the UI:
+
+1. The fake sidecar implements the three routes of `fem_sidecar --http`
+   (`GET /api/health`, `POST /api/studies`, `GET /api/studies/<id>`) with the
+   same CORS headers and preflight answer, and returns a fixed result document
+   (`backend: fake-elasticity`, `status: done`, `iterations: 7`, one output).
+   The page gets its origin through `window.femApiBaseUrl`, injected before the
+   module starts.
+2. The test selects the Results step, sets the mesh file, seeds the material
+   and solver parameters a loaded project would carry (the window has no editor
+   for them yet) and submits.
+3. It waits until the `fetch` promise, `fem_remote_deliver()`,
+   `slint::invoke_from_event_loop` and the posted UI update have run, then
+   asserts the Results panel shows backend, status, iterations and outputs from
+   the fake sidecar, that `busy` is cleared, and that the POST body carried the
+   study document.
+4. It then aborts the sidecar requests at the network layer and submits again:
+   the fetch rejection must surface as `failed` with the transport error in the
+   panel, and clear `busy`.
+
+The assertions read the window properties through a `Module.femTestResult()`
+hook and drive the Slint callbacks through `Module._fem_test_*()` hooks. Slint
+draws into a canvas and the web build exposes neither a DOM nor an accessibility
+tree, so a widget cannot be clicked or its text read back from the page; the
+hooks call exactly the callbacks the widgets emit (`node-selected`,
+`mesh-path-set`, `submit-study`) and read the same `result-*` properties the
+panel renders. Only canvas hit-testing is bypassed.
+
+What remains untested in the browser:
+
+- Canvas hit-testing itself: no mouse or keyboard event reaches the widgets,
+  and the painted pixels are not compared with a reference.
+- Real `fem_sidecar`/deal.II solves; the fake sidecar returns a fixed result.
+- HTTP error responses (400 for a rejected study, 404 for an unknown id) in the
+  browser: the native `ui.remote_fem_service` test covers them, and the
+  browser test covers the network-rejection path.
+- The `GET /api/studies/<id>` route from the UI: the web service does not poll
+  stored results; the browser test only checks the fake's route directly.
+- Line edit input, file dialogs and anything that needs a real user gesture.
 
 ## Backend
 
@@ -181,7 +237,8 @@ and in `fem_sidecar --help`; the sidecar uses the vendored cpp-httplib
 - **Rendering is verified headlessly only.** The browser test checks boot, the
   canvas size and the absence of console/page errors; it does not compare the
   painted pixels to a reference, and desktop-only interactions (file dialogs,
-  sidecar requests) are not exercised.
+  line edit input) are not exercised. Sidecar requests are exercised against
+  the fake sidecar, not a real solve.
 - **Serve over HTTP.** Browsers refuse `file://` pages, and `fetch` from one
   needs the page on an origin: use the `python3 -m http.server` command above.
 - **The sidecar must be running.** There is no retry: a failed fetch is

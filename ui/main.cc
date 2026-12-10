@@ -17,6 +17,13 @@
 #include <string_view>
 #include <vector>
 
+#if defined(__EMSCRIPTEN__) && defined(FEM_UI_WEB_TEST_HOOKS)
+#include <emscripten.h>
+
+#include <functional>
+#include <sstream>
+#endif
+
 namespace {
 
 constexpr std::string_view kProjectNode = "project";
@@ -265,6 +272,104 @@ void refresh_log(MainWindow &window, const std::vector<LogLine> &lines) {
 }
 
 } // namespace
+
+#if defined(__EMSCRIPTEN__) && defined(FEM_UI_WEB_TEST_HOOKS)
+namespace {
+
+/// Test-only JS entry points used by scripts/test_web_ui.mjs.
+///
+/// The Slint UI draws into a canvas and the web build exposes neither a DOM
+/// nor an accessibility tree, so the test cannot click a widget or read its
+/// text back. These hooks call the same Slint callbacks a click invokes
+/// (node-selected, mesh-path-set, submit-study) and read the result-*
+/// properties the event loop wrote; only canvas hit-testing is bypassed.
+struct WebTestHooks {
+  std::function<void()> select_results;
+  std::function<void(const std::string &)> set_mesh_path;
+  std::function<void()> seed_study;
+  std::function<void()> submit_study;
+  std::function<std::string()> result_json;
+};
+
+WebTestHooks *g_web_test_hooks = nullptr;
+
+std::string json_escape(const std::string &value) {
+  std::string escaped;
+  escaped.reserve(value.size());
+  for (const char c : value) {
+    switch (c) {
+    case '"':
+      escaped += "\\\"";
+      break;
+    case '\\':
+      escaped += "\\\\";
+      break;
+    case '\n':
+      escaped += "\\n";
+      break;
+    case '\r':
+      escaped += "\\r";
+      break;
+    case '\t':
+      escaped += "\\t";
+      break;
+    default:
+      escaped += c;
+      break;
+    }
+  }
+  return escaped;
+}
+
+} // namespace
+
+extern "C" {
+
+/// Selects the Results step of the active study, like clicking its card.
+EMSCRIPTEN_KEEPALIVE void fem_test_select_results() {
+  if (g_web_test_hooks != nullptr) {
+    g_web_test_hooks->select_results();
+  }
+}
+
+/// Sets the mesh file of the active study, like the Set mesh file button.
+/// The path is read from Module.femTestMeshPath: a JS string cannot be passed
+/// to an exported wasm function as a char* without manual marshalling.
+EMSCRIPTEN_KEEPALIVE void fem_test_set_mesh_path() {
+  if (g_web_test_hooks == nullptr) {
+    return;
+  }
+  const char *path = emscripten_run_script_string("Module.femTestMeshPath || ''");
+  g_web_test_hooks->set_mesh_path(path != nullptr ? path : "");
+}
+
+/// Submits the active study, like the Submit study button.
+EMSCRIPTEN_KEEPALIVE void fem_test_submit_study() {
+  if (g_web_test_hooks != nullptr) {
+    g_web_test_hooks->submit_study();
+  }
+}
+
+/// Gives the active study the material and solver parameters a study loaded
+/// from a project file would have. The window has no editor for them, so the
+/// test seeds them directly instead of through a widget callback.
+EMSCRIPTEN_KEEPALIVE void fem_test_seed_study() {
+  if (g_web_test_hooks != nullptr) {
+    g_web_test_hooks->seed_study();
+  }
+}
+
+/// Publishes the current Results panel state as Module.femTestResult (JSON).
+EMSCRIPTEN_KEEPALIVE void fem_test_result() {
+  if (g_web_test_hooks == nullptr) {
+    return;
+  }
+  const std::string json = g_web_test_hooks->result_json();
+  EM_ASM({ Module.femTestResult = JSON.parse(UTF8ToString($0)); }, json.c_str());
+}
+
+} // extern "C"
+#endif
 
 int main(int argc, char **argv) {
   // The UI only depends on FemService; the factory compiled next to this file
@@ -586,6 +691,62 @@ int main(int argc, char **argv) {
     }
     refresh_log(*window, log_lines);
   });
+
+#if defined(__EMSCRIPTEN__) && defined(FEM_UI_WEB_TEST_HOOKS)
+  // Browser-test hooks (scripts/test_web_ui.mjs): drive the same callbacks the
+  // widgets emit and read back the properties the event loop wrote.
+  WebTestHooks web_test_hooks;
+  web_test_hooks.select_results = [&] {
+    const fem::StudyEntry *entry = project.find_study(project.active_study());
+    if (entry == nullptr) {
+      return;
+    }
+    const fem::ModuleInfo &module = fem::module_info(entry->module);
+    select_node(step_node_id(entry->id, module.steps.size() - 1));
+  };
+  web_test_hooks.set_mesh_path = [&](const std::string &path) {
+    window->invoke_mesh_path_set(slint::SharedString(path));
+  };
+  web_test_hooks.seed_study = [&] {
+    fem::StudyEntry *entry = project.find_study(project.active_study());
+    if (entry == nullptr) {
+      return;
+    }
+    entry->study.materials["domain"] = "E=210000;nu=0.3";
+    entry->study.solver_parameters["degree"] = "1";
+    entry->study.solver_parameters["tolerance"] = "1e-10";
+    refresh_details(*window, project, selected_node);
+  };
+  web_test_hooks.submit_study = [&] { window->invoke_submit_study(); };
+  web_test_hooks.result_json = [&] {
+    std::ostringstream out;
+    out << "{\"details_kind\":\"" << json_escape(std::string(window->get_details_kind()))
+        << "\",\"selected_node\":\"" << json_escape(std::string(window->get_selected_node()))
+        << "\",\"details_mesh_path\":\""
+        << json_escape(std::string(window->get_details_mesh_path()))
+        << "\",\"result_backend\":\"" << json_escape(std::string(window->get_result_backend()))
+        << "\",\"result_status\":\"" << json_escape(std::string(window->get_result_status()))
+        << "\",\"result_iterations\":\""
+        << json_escape(std::string(window->get_result_iterations()))
+        << "\",\"result_error\":\"" << json_escape(std::string(window->get_result_error()))
+        << "\",\"busy\":" << (window->get_busy() ? "true" : "false") << ",\"status\":\""
+        << json_escape(std::string(window->get_status())) << "\",\"result_outputs\":[";
+    const auto outputs = window->get_result_outputs();
+    if (outputs != nullptr) {
+      for (int row = 0; row < outputs->row_count(); ++row) {
+        if (row != 0) {
+          out << ',';
+        }
+        const auto value = outputs->row_data(row);
+        out << '"' << json_escape(value.has_value() ? std::string(*value) : std::string())
+            << '"';
+      }
+    }
+    out << "]}";
+    return out.str();
+  };
+  g_web_test_hooks = &web_test_hooks;
+#endif
 
   window->run();
   return 0;
