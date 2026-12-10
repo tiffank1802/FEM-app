@@ -89,7 +89,6 @@ target_link_libraries(fem_ui PRIVATE
   fem_ui_views
   fem_ui_service
   fem_ui_jobs
-  fem_modules
   fem_project
 )
 
@@ -117,7 +116,6 @@ if(NOT EMSCRIPTEN AND TARGET fem_ui_local_service)
     fem_ui_service
     fem_ui_local_service
     fem_ui_jobs
-    fem_modules
     fem_project
   )
   deal_ii_setup_target(fem_ui_local)
@@ -125,13 +123,13 @@ endif()
 
 if(BUILD_TESTING)
   add_executable(test_stub_fem_service test_stub_fem_service.cc)
-  target_link_libraries(test_stub_fem_service PRIVATE fem_ui_service fem_modules)
+  target_link_libraries(test_stub_fem_service PRIVATE fem_ui_service)
   add_test(NAME ui.stub_fem_service COMMAND test_stub_fem_service)
   set_tests_properties(ui.stub_fem_service PROPERTIES LABELS "ui")
 
   add_executable(test_remote_fem_service test_remote_fem_service.cc)
   target_link_libraries(test_remote_fem_service PRIVATE
-    fem_ui_service fem_modules fem_study fem_httplib)
+    fem_ui_service fem_httplib)
   add_test(NAME ui.remote_fem_service COMMAND test_remote_fem_service)
   set_tests_properties(ui.remote_fem_service PROPERTIES LABELS "ui")
 
