@@ -1,9 +1,9 @@
 {
   "entry": "workspace-enter",
-  "description": "Fills the Simulation workspace panels when the workspace opens.",
+  "description": "Fills the Simulation workspace panels when the workspace opens; a design with no saved state starts from the module defaults.",
   "design": "box.sc",
   "params": {"workspace": "simulation"},
   "expect": {
-    "reply": {"result": {"workspace": "simulation", "entered": true, "modules": 8}}
+    "reply": {"result": {"workspace": "simulation", "entered": true, "modules": 8, "state": "empty", "module": "Static structural", "study_name": "static-structural"}}
   }
 }

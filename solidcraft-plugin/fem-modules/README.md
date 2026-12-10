@@ -13,6 +13,11 @@ The workspace places four plugin panels - Modules (left), Study and Results
 its own ribbon. The plugin ships no UI code; it only describes the UI as data,
 and enter/exit hooks fill the panels through `ui.set-data`.
 
+With `storage@0.1` the workspace also remembers itself: the selected module, the
+study fields and the last queued study are saved in the design's own plugin data
+and restored when the design is reopened ([Workspace state in the
+design](#workspace-state-in-the-design)).
+
 ## What an entry does
 
 1. Calls the app command `file.export_step` with
@@ -37,6 +42,12 @@ and enter/exit hooks fill the panels through `ui.set-data`.
    [../../docs/solidcraft-integration.md](../../docs/solidcraft-integration.md#solver-backends).
 
 3. Returns the file names and `status: "queued-for-fem-sidecar"`.
+4. Saves the workspace state (module, study fields, last result) in the design's
+   plugin storage, as `storage@0.1` allows. The reply's `state` says what
+   happened: `written` (a new document), `patched` (an existing one updated) or
+   `kept-newer` (the design holds data from a newer plugin version, left
+   unchanged). A storage failure never fails the study: the file is already
+   written, and the Messages panel says what was not saved.
 
 The entries are `static-structural`, `modal`, `thermal`, `cfd`,
 `electromagnetics`, `acoustics`, `multiphysics` and `optimization`, plus
@@ -51,8 +62,10 @@ when a field is absent, so a programmatic call may pass `{}`.
 Three read-only entries serve the workspace:
 
 - `workspace-enter` fills the workspace panels (module list, study form,
-  results view, messages). The host runs it on entering the workspace with
-  `{"workspace": "simulation"}`; a ribbon or panel button may run it too.
+  results view, messages) from the state saved in the design, when there is
+  one. The host runs it on entering the workspace with `{"workspace":
+  "simulation"}`; a ribbon or panel button may run it too. It is a read entry:
+  it reads the plugin's data with `storage.get` and never writes it.
 - `workspace-exit` notes the exit and resets the results progress. The host
   runs it on leaving.
 - `refresh-results` reads `<study>.result.json` from the granted folder and
@@ -107,8 +120,9 @@ workspace the manifest does not list, or one that differs from it, is refused.
 
 Each category tab holds a one-line description, one button per module and a
 status badge (`Static structural: prototype - Modal: planned`). The **Study**
-tab holds a form bound to `/study` with a module choice and a study name, a
-**Create study** button, the file convention and an empty state; the form
+tab holds a form bound to `/study` - a module choice and the study name, mesh
+file, material and its properties, boundary conditions and solver parameters -
+a **Create study** button, the file convention and an empty state; the form
 fields and the button all run `create-study`. The **Results** tab names the
 result document, keeps an empty state and points at the Results panel, which
 reads it.
@@ -148,9 +162,10 @@ results progress and the handoff messages. The panels bind to that data:
 
 - **Modules**: an `item-list` on `/modules`; clicking a row runs
   `create-study` for that module.
-- **Study**: a `form` on `/study` (module choice, study name) whose changes run
-  `create-study`, a **Create study** button, a **Refresh results** action, the
-  file convention and an empty state.
+- **Study**: a `form` on `/study` (module choice, study name, mesh file,
+  material and properties, boundary conditions, solver parameters) whose
+  changes run `create-study`, a **Create study** button, a **Refresh results**
+  action, the file convention and an empty state.
 - **Results**: a form on `/results` (the result file, editable, plus read-only
   backend, status, iterations and error), a `progress` on `/solve/progress`, an
   `item-list` on `/results/outputs`, a **Refresh results** action and an empty
@@ -192,13 +207,72 @@ it. A file that does not exist is the panel's empty state, not an error. The
 reply repeats the outcome as JSON, for example
 `{"status":"done","result":"plate.result.json","backend":"dealii-elasticity","iterations":18,"outputs":1}`.
 
+## Workspace state in the design
+
+The Simulation workspace keeps its state in the open design's plugin data
+(capability `storage@0.1`, `runtime.data_format` 1), under the plugin's own
+namespace: `plugins/fem-modules/data.json` in the `.sc` container, with
+`meta.json` recording the plugin and its data format. No other plugin can read
+or write it, and the data is saved back byte for byte even when this plugin is
+not installed.
+
+The main document is one JSON object:
+
+```json
+{
+  "version": 1,
+  "module": "thermal",
+  "study_name": "saved-study",
+  "mesh_path": "saved-study.msh",
+  "material": "copper",
+  "material_properties": "k=401 W/(m K); rho=8960 kg/m3",
+  "boundary_conditions": "temperature=80 degC",
+  "solver_parameters": "backend=dealii; analysis=steady",
+  "last_result": "saved-study.study.json"
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `version` | The document's schema version (this build writes 1), separate from the host's data format |
+| `module` | The selected module, by entry id |
+| `study_name` | The study name in the form |
+| `mesh_path` | The mesh file of the last study |
+| `material`, `material_properties` | The material and its `name=value` properties |
+| `boundary_conditions`, `solver_parameters` | The solver input, as `name=value` text |
+| `last_result` | The study document of the last queued study; the sidecar's results sit beside it |
+
+Writes go through `storage.get` and then `storage.set` (a new document, an
+older format or a malformed one) or `storage.patch`, an RFC 7396 merge (a
+current document, updated in place). A study run is one undo step, so its state
+write is undone with it. `workspace-enter` only reads.
+
+Reading is defensive, and never touches the design:
+
+| Stored data | What the workspace does |
+|---|---|
+| none | Starts from the module defaults; `state: "empty"` |
+| `version` 1 | Restores every field; `state: "restored"` |
+| no `version` (older) | Restores the fields it has, defaults the rest; `state: "older"` |
+| newer data format or `version` | Keeps it unchanged, starts empty; `state: "unsupported"` |
+| not a JSON object or no numeric `version` | Keeps it unchanged, starts empty; `state: "malformed"` |
+| `storage.get` refused | Starts empty and says so; `state: "unavailable"` |
+
+A module the state names but this build does not have is treated as
+unsupported, so a newer plugin's data is never half-applied. A malformed or
+unknown document is never overwritten from the workspace; the next study run
+repairs a malformed one with `storage.set`, and leaves a newer one alone.
+
 ## Permissions
 
 The manifest asks for the minimum this needs:
 
-- capabilities `commands@0.2` (the WIT command world) and `ui@0.1` (the panels
-  and the workspace);
+- capabilities `commands@0.2` (the WIT command world), `ui@0.1` (the panels and
+  the workspace) and `storage@0.1` (the workspace state kept in the design);
 - command group `file`, for `file.export_step`;
+- the commands it calls: `file.export_step` and the design storage's
+  `storage.get`, `storage.set` and `storage.patch` (they need no command group:
+  they act on the open design alone);
 - one folder grant, `fem-studies`, read and write.
 
 The user approves the folder and the group at install. The sandbox links no
@@ -245,25 +319,28 @@ SolidCraft CLI 0.57.0, on this package:
 $ solidcraft-cli plugin check fem-modules
 fem-modules 0.1.0 (command plugin): no problems
 entry   fem-modules.static-structural (command; fields: boundary_conditions, material, material_properties, mesh_path, solver_parameters, study_name)
-... (one line per entry, including create-study with module,
-     workspace-enter / workspace-exit with workspace and
+... (one line per entry, including create-study with module and the study
+     fields, workspace-enter / workspace-exit with workspace and
      refresh-results with result_path and study_name)
 $ solidcraft-cli plugin test fem-modules
-pass  acoustics, 264 ms
-pass  cfd, 105 ms
-pass  create-study, 110 ms
-pass  electromagnetics, 151 ms
-pass  modal, 121 ms
-pass  multiphysics, 149 ms
-pass  optimization, 127 ms
-pass  refresh-results, 112 ms
-pass  result-invalid (refresh-results), 132 ms
-pass  result-refresh (refresh-results), 185 ms
-pass  static-structural, 155 ms
-pass  thermal, 134 ms
-pass  workspace-enter, 126 ms
-pass  workspace-exit, 107 ms
-fem-modules 0.1.0: 14 passed, 0 failed, 0 skipped
+pass  acoustics
+pass  cfd
+pass  create-study
+pass  create-study-from-state (create-study)
+pass  create-study-stored (create-study)
+...
+pass  refresh-results
+pass  result-invalid (refresh-results)
+pass  result-refresh (refresh-results)
+...
+pass  workspace-enter
+pass  workspace-enter-malformed (workspace-enter)
+pass  workspace-enter-newer (workspace-enter)
+pass  workspace-enter-older (workspace-enter)
+pass  workspace-enter-roundtrip (workspace-enter)
+pass  workspace-enter-stored (workspace-enter)
+pass  workspace-exit
+fem-modules 0.1.0: all passed, 0 failed, 0 skipped
 ```
 
 `plugin check` validates the manifest, permissions and the component's WIT
@@ -293,6 +370,11 @@ switch to the **Simulation** workspace from the workspace switcher, or call
 
 ## Known limits
 
+- The workspace state is saved per design and only by a study run: the enter
+  and exit hooks are `read` entries, so merely opening the workspace writes
+  nothing, and a design that never ran a study keeps no data. The state is the
+  last study's, not a draft of the form: a field edited but not committed to a
+  study is not saved.
 - A plugin entry is one-shot: the plugin cannot watch a solve or display live
   solver state. The Results panel reads the result document when the user
   refreshes it; it shows the file's last state, not a running solve.

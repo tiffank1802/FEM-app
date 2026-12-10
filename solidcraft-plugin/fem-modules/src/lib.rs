@@ -21,6 +21,7 @@ extern crate alloc;
 mod host;
 mod json;
 mod result;
+mod state;
 mod study;
 mod ui;
 
@@ -299,6 +300,10 @@ fn run(entry: &str, params_text: &str) -> Result<String, PluginError> {
         _ => {}
     }
 
+    // The state the last session saved in this design: it fills the fields the
+    // caller left out, and the study just written updates it.
+    let saved = ui::saved_state();
+
     // `create-study` is the panel's single action: it names its module instead
     // of being one. Every other entry is one module.
     let spec = if entry == CREATE_STUDY {
@@ -306,6 +311,12 @@ fn run(entry: &str, params_text: &str) -> Result<String, PluginError> {
         let name = string_param(&params, "module")?
             .or_else(|| event.and_then(event_row_module).map(|spec| String::from(spec.entry)))
             .or_else(|| event.and_then(|event| event_value_for(event, "/study/module")))
+            .or_else(|| {
+                saved
+                    .as_ref()
+                    .filter(|saved| module_named(&saved.module).is_some())
+                    .map(|saved| saved.module.clone())
+            })
             .unwrap_or_else(|| String::from("static-structural"));
         module_named(&name).ok_or_else(|| {
             PluginError::invalid_input(
@@ -325,22 +336,50 @@ fn run(entry: &str, params_text: &str) -> Result<String, PluginError> {
         })?
     };
 
-    let study_name = string_param(&params, "study_name")?.unwrap_or_else(|| {
-        panel_event(&params)
-            .and_then(|event| event_value_for(event, "/study/study_name"))
-            .unwrap_or_else(|| String::from(spec.entry))
-    });
+    // One study field: an explicit parameter wins, then the value the panel
+    // event carries, then the state saved for this module, then the default.
+    let field = |key: &str| -> Result<Option<String>, PluginError> {
+        Ok(string_param(&params, key)?.or_else(|| {
+            panel_event(&params).and_then(|event| event_value_for(event, &format!("/study/{key}")))
+        }))
+    };
+    let saved_for = saved.as_ref().filter(|saved| saved.module == spec.entry);
+    let remembered = |key: fn(&state::WorkspaceState) -> &String| -> Option<String> {
+        saved_for
+            .map(|saved| key(saved).clone())
+            .filter(|value| !value.is_empty())
+    };
+    let study_name =
+        field("study_name")?.unwrap_or_else(|| String::from(spec.entry));
     let stem = sanitise(&study_name)?;
-    let material =
-        string_param(&params, "material")?.unwrap_or_else(|| String::from(spec.material));
-    let material_properties = string_param(&params, "material_properties")?
+    let material = field("material")?
+        .or_else(|| remembered(|saved| &saved.material))
+        .unwrap_or_else(|| String::from(spec.material));
+    let material_properties = field("material_properties")?
+        .or_else(|| remembered(|saved| &saved.material_properties))
         .unwrap_or_else(|| String::from(spec.material_properties));
-    let boundary_conditions = string_param(&params, "boundary_conditions")?
+    let boundary_conditions = field("boundary_conditions")?
+        .or_else(|| remembered(|saved| &saved.boundary_conditions))
         .unwrap_or_else(|| String::from(spec.boundary_conditions));
-    let solver_parameters = string_param(&params, "solver_parameters")?
+    let solver_parameters = field("solver_parameters")?
+        .or_else(|| remembered(|saved| &saved.solver_parameters))
         .unwrap_or_else(|| String::from(spec.solver_parameters));
-    let mesh_path =
-        string_param(&params, "mesh_path")?.unwrap_or_else(|| format!("{stem}.msh"));
+    let mesh_path = field("mesh_path")?
+        .or_else(|| remembered(|saved| &saved.mesh_path))
+        .unwrap_or_else(|| format!("{stem}.msh"));
+
+    // What the workspace keeps of this run, captured before the strings move
+    // into the study.
+    let mut record = state::WorkspaceState {
+        module: String::from(spec.entry),
+        study_name: stem.clone(),
+        mesh_path: mesh_path.clone(),
+        material: material.clone(),
+        material_properties: material_properties.clone(),
+        boundary_conditions: boundary_conditions.clone(),
+        solver_parameters: solver_parameters.clone(),
+        last_result: String::new(),
+    };
 
     let mut materials = BTreeMap::new();
     materials.insert(material, material_properties);
@@ -378,6 +417,8 @@ fn run(entry: &str, params_text: &str) -> Result<String, PluginError> {
 
     // The workspace panels show the latest handoff; the solver owns the rest.
     ui::note_study(&study_file, spec.module);
+    record.last_result = study_file.clone();
+    let state_status = ui::remember_study(&record);
 
     host::log(
         1,
@@ -386,11 +427,12 @@ fn run(entry: &str, params_text: &str) -> Result<String, PluginError> {
     host::progress(1.0, "Study queued for the FEM sidecar");
 
     Ok(format!(
-        "{{\"module\":{},\"status\":\"queued-for-fem-sidecar\",\"step\":{},\"study\":{},\"mesh\":{}}}",
+        "{{\"module\":{},\"status\":\"queued-for-fem-sidecar\",\"step\":{},\"study\":{},\"mesh\":{},\"state\":{}}}",
         json::quoted(spec.module),
         json::quoted(&step_file),
         json::quoted(&study_file),
         json::quoted(&study.mesh_path),
+        json::quoted(state_status),
     ))
 }
 

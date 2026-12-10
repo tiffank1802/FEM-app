@@ -1,0 +1,10 @@
+{
+  "entry": "create-study",
+  "description": "Without a module parameter, the module restored from the design's saved state is used.",
+  "design": "box-stored.sc",
+  "params": {"study_name": "from-state"},
+  "expect": {
+    "reply": {"result": {"module": "thermal", "status": "queued-for-fem-sidecar", "step": "from-state.step", "study": "from-state.study.json", "mesh": "saved-study.msh", "state": "patched"}},
+    "files": ["fem-studies/from-state.study.json"]
+  }
+}

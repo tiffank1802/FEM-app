@@ -1,0 +1,9 @@
+{
+  "entry": "workspace-enter",
+  "description": "Round trip: a design the plugin wrote its state into (box-roundtrip.sc, saved from the create-study case) restores that state.",
+  "design": "box-roundtrip.sc",
+  "params": {"workspace": "simulation"},
+  "expect": {
+    "reply": {"result": {"workspace": "simulation", "entered": true, "modules": 8, "state": "restored", "module": "Thermal", "study_name": "create-study"}}
+  }
+}

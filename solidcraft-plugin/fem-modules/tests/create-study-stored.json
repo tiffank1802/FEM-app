@@ -1,0 +1,10 @@
+{
+  "entry": "create-study",
+  "description": "A design that already holds workspace state gets it updated in place, not replaced.",
+  "design": "box-stored.sc",
+  "params": {"module": "Thermal", "study_name": "saved-study"},
+  "expect": {
+    "reply": {"result": {"module": "thermal", "status": "queued-for-fem-sidecar", "step": "saved-study.step", "study": "saved-study.study.json", "mesh": "saved-study.msh", "state": "patched"}},
+    "files": ["fem-studies/saved-study.study.json"]
+  }
+}

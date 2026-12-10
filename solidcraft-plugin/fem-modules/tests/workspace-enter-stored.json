@@ -1,0 +1,9 @@
+{
+  "entry": "workspace-enter",
+  "description": "Restores the Simulation state saved in the design's plugin storage.",
+  "design": "box-stored.sc",
+  "params": {"workspace": "simulation"},
+  "expect": {
+    "reply": {"result": {"workspace": "simulation", "entered": true, "modules": 8, "state": "restored", "module": "Thermal", "study_name": "saved-study"}}
+  }
+}
