@@ -2,6 +2,7 @@
 #include "fem_ui.h"
 #include "job_runner.h"
 
+#include <fem/io/msh_meta.h>
 #include <fem/modules/module_catalog.h>
 #include <fem/project/project.h>
 #include <fem/results/result_summary.h>
@@ -534,20 +535,61 @@ int main(int argc, char **argv) {
     if (window->get_busy()) {
       return;
     }
-    const fem::StudyEntry *entry = project.find_study(project.active_study());
+    fem::StudyEntry *entry = project.find_study(project.active_study());
     if (entry == nullptr) {
       window->set_status("Select a study first");
       return;
     }
-    fem::Study study = entry->study;
-    study.module = entry->module;
-    if (study.mesh_path.empty()) {
+    if (entry->study.mesh_path.empty()) {
       const std::string message = "Set a mesh file for the study first";
       window->set_status(slint::SharedString(message));
       append_log(log_lines, "warn", message);
       refresh_log(*window, log_lines);
       return;
     }
+
+    // Seed defaults the first time a study is submitted. The window has no
+    // editor for materials or boundary conditions yet, so an empty study
+    // would otherwise be rejected by the solver.
+    if (entry->study.materials.empty()) {
+      entry->study.materials["domain"] =
+          entry->module == fem::ModuleId::thermal ? "thermal_conductivity=1"
+                                                 : "E=210000;nu=0.3";
+      append_log(log_lines, "info", "Default material added to " + entry->name);
+    }
+    if (entry->study.boundary_conditions.empty()) {
+      try {
+        const auto meta = fem::read_msh_meta(entry->study.mesh_path);
+        if (!meta.boundary_names.empty()) {
+          const auto first = meta.boundary_names.begin()->first;
+          const auto last = meta.boundary_names.rbegin()->first;
+          if (entry->module == fem::ModuleId::thermal) {
+            entry->study.boundary_conditions["boundary_" + std::to_string(first)] =
+                "temperature=0";
+            entry->study.boundary_conditions["boundary_" + std::to_string(last)] = "flux=10";
+          } else {
+            entry->study.boundary_conditions["boundary_" + std::to_string(first)] = "fixed";
+            entry->study.boundary_conditions["boundary_" + std::to_string(last)] =
+                "traction=100";
+          }
+          append_log(log_lines, "info",
+                     "Default boundary conditions added to " + entry->name);
+        }
+      } catch (const std::exception &error) {
+        append_log(log_lines, "warn",
+                   std::string("Cannot read mesh metadata: ") + error.what());
+      }
+    }
+    if (entry->study.solver_parameters.count("degree") == 0) {
+      entry->study.solver_parameters["degree"] = "1";
+    }
+    if (entry->study.solver_parameters.count("tolerance") == 0) {
+      entry->study.solver_parameters["tolerance"] = "1e-10";
+    }
+    refresh_details(*window, project, selected_node);
+
+    fem::Study study = entry->study;
+    study.module = entry->module;
 
     window->set_busy(true);
     window->set_result_backend("-");
