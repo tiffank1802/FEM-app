@@ -492,6 +492,20 @@ if(FEM_WITH_DEALII)
         PROPERTIES LABELS "cht" TIMEOUT 600
       )
 
+      # One-step Arrhenius combustion: 0D auto-ignition against an RK4 ODE
+      # reference, 1D advection of an ignition front, input validation.
+      # See tests/test_combustion.cc.
+      add_executable(test_combustion tests/test_combustion.cc)
+      target_link_libraries(test_combustion fem_solvers)
+      target_compile_definitions(test_combustion PRIVATE
+        FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+      )
+      deal_ii_setup_target(test_combustion)
+      add_test(NAME solvers.combustion COMMAND test_combustion)
+      set_tests_properties(solvers.combustion
+        PROPERTIES LABELS "combustion" TIMEOUT 600
+      )
+
       add_executable(test_topology_optimization tests/test_topology_optimization.cc)
       target_link_libraries(test_topology_optimization fem_optimization)
       deal_ii_setup_target(test_topology_optimization)
