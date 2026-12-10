@@ -63,6 +63,11 @@ target_link_libraries(fem_materials PUBLIC fem_contracts)
 add_library(fem_study_edit src/project/study_edit.cc)
 target_link_libraries(fem_study_edit PUBLIC fem_contracts fem_materials fem_project)
 
+# FDTD photonics engine: plain C++20 Yee-grid Maxwell time stepping (1D and
+# 2D), no deal.II dependency.
+add_library(fem_fdtd src/fdtd/fdtd.cc)
+target_link_libraries(fem_fdtd PUBLIC fem_contracts)
+
 include(CTest)
 
 if(BUILD_TESTING)
@@ -182,6 +187,11 @@ if(BUILD_TESTING)
   target_link_libraries(test_study_runner PRIVATE fem_runtime)
   add_test(NAME runtime.study_runner COMMAND test_study_runner)
   set_tests_properties(runtime.study_runner PROPERTIES LABELS "contracts")
+
+  add_executable(test_fdtd tests/test_fdtd.cc)
+  target_link_libraries(test_fdtd PRIVATE fem_fdtd)
+  add_test(NAME photonics.fdtd COMMAND test_fdtd)
+  set_tests_properties(photonics.fdtd PROPERTIES LABELS "contracts")
 endif()
 
 if(FEM_WITH_DEALII)
