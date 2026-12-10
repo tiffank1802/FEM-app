@@ -1,0 +1,14 @@
+[package]
+name = "fem-studio-viewport"
+description = "Software 3D viewport for FEM Studio: orbit camera, picking and egui painter helpers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+fem-studio-core = { workspace = true }
+egui = { workspace = true }
