@@ -6,10 +6,12 @@ a study document into a folder the user has granted. The solve happens in the
 native FEM sidecar, never in the plugin (see
 [../../docs/solidcraft-integration.md](../../docs/solidcraft-integration.md)).
 
-It also declares a host-drawn **Simulation** panel (`ui@0.1`): SolidCraft draws
-a tab per module category, the one-line descriptions and status badges, the
-Study form and the Results empty state in the right dock. The plugin ships no
-UI code; it only describes the panel as data.
+It also declares a host-drawn **Simulation** panel (`ui@0.1`) and a **Simulation**
+workspace that sits beside SolidCraft's Design, Render and Sheet workspaces.
+The workspace places four plugin panels - Modules (left), Study and Results
+(right) and Messages (bottom) - keeps the host's Browser and History, and adds
+its own ribbon. The plugin ships no UI code; it only describes the UI as data,
+and enter/exit hooks fill the panels through `ui.set-data`.
 
 ## What an entry does
 
@@ -40,6 +42,18 @@ material and its properties, boundary conditions and solver parameters
 default", so a cleared dialog field never fails. The plugin's defaults apply
 when a field is absent, so a programmatic call may pass `{}`.
 
+Three read-only entries serve the workspace:
+
+- `workspace-enter` fills the workspace panels (module list, study form,
+  results view, messages). The host runs it on entering the workspace with
+  `{"workspace": "simulation"}`; a ribbon or panel button may run it too.
+- `workspace-exit` notes the exit and resets the results progress. The host
+  runs it on leaving.
+- `refresh-results` reloads the Results and Messages views.
+
+The hooks are read entries, as the host requires: they may update only this
+plugin's own panels, never the design, the files or the camera.
+
 ### Ribbon
 
 The entries are grouped on the Model tab by the workbench's own categories,
@@ -47,6 +61,16 @@ taken from `fem::module_catalog`: **Structures** (`static-structural`, `modal`),
 **Thermal**, **Fluids** (`cfd`), **Electromagnetics**, **Acoustics**,
 **Multiphysics** and **Optimization**. `create-study` is not in a group: it
 keeps its own button.
+
+The Simulation workspace has its own ribbon, three tabs:
+
+| Tab | Groups |
+|---|---|
+| Simulation | Structures, Thermal, Fluids |
+| More physics | Electromagnetics, Acoustics, Multiphysics, Optimization |
+| Study | Study (`create-study`), Results (`refresh-results`), Workspace (`workspace-enter`, `workspace-exit`) |
+
+A ribbon name refers to a declared command entry, never to a new command.
 
 ### Terminology
 
@@ -59,10 +83,10 @@ structural is a prototype today; the others are planned.
 
 ## Simulation panel
 
-The manifest declares one panel in `runtime.ui` and the component exports
-`ui-provider.describe`, which returns the same declarations in the canonical
-ABI. The host compares the two at install: a panel the manifest does not list,
-or one that differs from it, is refused.
+The manifest declares the panels and the workspace in `runtime.ui` and the
+component exports `ui-provider.describe`, which returns the same declarations
+in the canonical ABI. The host compares the two on every run: a panel or
+workspace the manifest does not list, or one that differs from it, is refused.
 
 | | |
 |---|---|
@@ -93,11 +117,48 @@ interface its runtime executes. SolidCraft CLI 0.57.0 accepts
 fail with `expected record of 4 fields, found 5 fields`. This package follows
 the runtime interface, which is the one that runs.
 
+## Simulation workspace
+
+The manifest also declares one workspace in `runtime.ui.workspaces`, and
+`describe` returns the same `workspace-spec`:
+
+| | |
+|---|---|
+| Id, name | `simulation`, "Simulation" (shown as `plugin:fem-modules/simulation`) |
+| Icon | `iso_analysis`, from the app's icon registry |
+| Applies to | `part` |
+| Panels | left: Modules (`fem-modules`); right: Study (`fem-study`), Results (`fem-results`); bottom: Messages (`fem-messages`) |
+| Host panels kept | `browser`, `history` (the 3D viewport is host-owned and not a dock panel) |
+| Hooks | `on_enter`: `workspace-enter`; `on_exit`: `workspace-exit` |
+
+On entering, `workspace-enter` fills the panels: the eight modules in
+catalogue order with their status, the Study form's module and name, the
+results progress and the handoff messages. The panels bind to that data:
+
+- **Modules**: an `item-list` on `/modules`; clicking a row runs
+  `create-study` for that module.
+- **Study**: a `form` on `/study` (module choice, study name) whose changes run
+  `create-study`, a **Create study** button, a **Refresh results** action, the
+  file convention and an empty state.
+- **Results**: a `progress` on `/solve/progress`, an `item-list` on `/results`,
+  a **Refresh results** action and an empty state.
+- **Messages**: an `item-list` on `/messages`, a reload action and an empty
+  state.
+
+The workspace uses only the reviewed `ui@0.1` widget vocabulary (tabs, group,
+toolbar, button, form fields, item-list, text, progress, empty-state); it has
+no `controls` tree, which needs `ui_version` 2.
+
+Switching workspaces is host UI: `layout.workspace.select` (the command behind
+the switcher) with `{"workspace": "plugin:fem-modules/simulation"}`. The
+workspace is inert data until then; installing the plugin runs no code.
+
 ## Permissions
 
 The manifest asks for the minimum this needs:
 
-- capabilities `commands@0.2` (the WIT command world) and `ui@0.1` (the panel);
+- capabilities `commands@0.2` (the WIT command world) and `ui@0.1` (the panels
+  and the workspace);
 - command group `file`, for `file.export_step`;
 - one folder grant, `fem-studies`, read and write.
 
@@ -142,9 +203,9 @@ solidcraft-cli plugin test fem-modules
 `plugin check` validates the manifest, permissions and the component's WIT
 world. `plugin test` installs the package in a scratch folder and runs the
 cases in [`tests/`](tests/) on the real host: each case exports the box design
-and checks the written study file, and the install converts the panel's
-`describe` result and compares it with the manifest. Both commands need the
-SolidCraft CLI.
+and checks the written study file (the workspace cases check the hook replies),
+and every run converts the panel and workspace declarations from `describe`
+and compares them with the manifest. Both commands need the SolidCraft CLI.
 
 SolidCraft CLI 0.57.0, on this package:
 
@@ -152,18 +213,22 @@ SolidCraft CLI 0.57.0, on this package:
 $ solidcraft-cli plugin check fem-modules
 fem-modules 0.1.0 (command plugin): no problems
 entry   fem-modules.static-structural (command; fields: boundary_conditions, material, material_properties, mesh_path, solver_parameters, study_name)
-... (one line per entry, including create-study with module)
+... (one line per entry, including create-study with module and
+     workspace-enter / workspace-exit with workspace)
 $ solidcraft-cli plugin test fem-modules
-pass  acoustics, 318 ms
-pass  cfd, 78 ms
-pass  create-study, 71 ms
-pass  electromagnetics, 74 ms
-pass  modal, 88 ms
-pass  multiphysics, 68 ms
-pass  optimization, 82 ms
-pass  static-structural, 81 ms
-pass  thermal, 72 ms
-fem-modules 0.1.0: 9 passed, 0 failed, 0 skipped
+pass  acoustics, 266 ms
+pass  cfd, 65 ms
+pass  create-study, 60 ms
+pass  electromagnetics, 57 ms
+pass  modal, 60 ms
+pass  multiphysics, 55 ms
+pass  optimization, 58 ms
+pass  refresh-results, 56 ms
+pass  static-structural, 59 ms
+pass  thermal, 58 ms
+pass  workspace-enter, 53 ms
+pass  workspace-exit, 53 ms
+fem-modules 0.1.0: 12 passed, 0 failed, 0 skipped
 ```
 
 ## Install
@@ -176,5 +241,19 @@ solidcraft-cli --keep-plugin-approvals exec plugin.install \
 ```
 
 Then run an entry from one of the category groups on the Model tab (for
-example **Structures > Static structural**), open the **Simulation** panel, or
-call `plugin.run`.
+example **Structures > Static structural**), open the **Simulation** panel,
+switch to the **Simulation** workspace from the workspace switcher, or call
+`plugin.run`.
+
+## Known limits
+
+- A plugin entry is one-shot: the plugin cannot watch a solve or display live
+  solver state. The Results panel shows the handoff, and `refresh-results`
+  restates it; the sidecar's files stay in the granted folder.
+- The plugin has no directory listing, so it cannot discover the output files
+  the sidecar writes; it knows only the study it just queued.
+- This host draws `item-tree` and `chart` as "needs a newer SolidCraft"
+  placeholders, so the workspace uses `item-list` instead. The `controls`
+  widget belongs to `ui_version` 2 and is not used.
+- The workspace needs design kind `part`; the switcher disables it for other
+  kinds.

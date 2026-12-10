@@ -20,6 +20,7 @@
 
 use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
 use core::alloc::{GlobalAlloc, Layout};
 use core::ptr;
 
@@ -294,6 +295,18 @@ extern "C" {
     fn host_cancelled() -> u32;
 }
 
+#[link(wasm_import_module = "craft:plugin/ui@0.2.0")]
+extern "C" {
+    #[link_name = "set-data"]
+    fn host_set_data(
+        panel: *const u8,
+        panel_len: usize,
+        updates: *const u8,
+        updates_len: usize,
+        return_area: *mut u8,
+    );
+}
+
 /// Read a `result<string, plugin-error>` the host wrote into `area`.
 fn take_string_result(area: &[u8]) -> Result<String, PluginError> {
     match area[0] {
@@ -342,6 +355,81 @@ pub fn files_write_file(grant: &str, path: &str, data: &[u8]) -> Result<(), Plug
             path.len(),
             data.as_ptr(),
             data.len(),
+            area.as_mut_ptr(),
+        );
+    }
+    take_unit_result(&area)
+}
+
+// ---------------------------------------------------------------------------
+// Panel data
+// ---------------------------------------------------------------------------
+
+/// Size of `datum`: a path string (8) plus the `value` variant (16, aligned to
+/// the 8-byte payload of its number and integer cases).
+const DATUM_BYTES: usize = 24;
+/// `value` case indexes, in the interface's declaration order.
+const VALUE_NUMBER: u8 = 3;
+const VALUE_TEXT: u8 = 4;
+
+/// The scalar a datum holds; only the cases a panel of this plugin shows.
+pub enum UiValue {
+    Text(String),
+    Number(f64),
+}
+
+/// One entry in a panel's data, addressed by a slash path such as "/tools/3/dia".
+pub struct Datum {
+    pub path: String,
+    pub value: UiValue,
+}
+
+impl Datum {
+    pub fn text(path: impl Into<String>, text: impl Into<String>) -> Self {
+        Self { path: path.into(), value: UiValue::Text(text.into()) }
+    }
+
+    pub fn number(path: impl Into<String>, number: f64) -> Self {
+        Self { path: path.into(), value: UiValue::Number(number) }
+    }
+}
+
+/// Replace some of a panel's data through `craft:plugin/ui.set-data`.
+///
+/// The `datum` list is a pointer and an element count; each datum is the leak
+/// of its path string, then the value variant: a case byte, padding to 8, and
+/// the payload (a string pair, or a little-endian f64).
+pub fn ui_set_data(panel: &str, updates: &[Datum]) -> Result<(), PluginError> {
+    let mut elements = Vec::with_capacity(updates.len() * DATUM_BYTES);
+    for datum in updates {
+        let (path_pointer, path_length) = leak_string(datum.path.clone());
+        elements.extend_from_slice(&path_pointer.to_le_bytes());
+        elements.extend_from_slice(&path_length.to_le_bytes());
+        let (case, payload) = match &datum.value {
+            UiValue::Text(text) => {
+                let (pointer, length) = leak_string(text.clone());
+                let mut payload = [0u8; 8];
+                payload[..4].copy_from_slice(&pointer.to_le_bytes());
+                payload[4..].copy_from_slice(&length.to_le_bytes());
+                (VALUE_TEXT, payload)
+            }
+            UiValue::Number(number) => (VALUE_NUMBER, number.to_le_bytes()),
+        };
+        elements.push(case);
+        elements.extend_from_slice(&[0u8; 7]);
+        elements.extend_from_slice(&payload);
+    }
+    debug_assert_eq!(elements.len(), updates.len() * DATUM_BYTES);
+    // `datum` aligns to 8 (its value may be an f64 or s64), and a Vec<u8> only
+    // guarantees 1: copy into an allocation with the list's own alignment.
+    let elements = allocate_bytes(&elements, 8);
+    let mut area = [0u8; RETURN_AREA_BYTES];
+    unsafe {
+        host_set_data(
+            panel.as_ptr(),
+            panel.len(),
+            elements as *const u8,
+            updates.len(),
             area.as_mut_ptr(),
         );
     }

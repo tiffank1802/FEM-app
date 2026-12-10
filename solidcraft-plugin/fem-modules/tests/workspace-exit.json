@@ -1,0 +1,9 @@
+{
+  "entry": "workspace-exit",
+  "description": "Notes the exit and resets the results progress when the workspace closes.",
+  "design": "box.sc",
+  "params": {"workspace": "simulation"},
+  "expect": {
+    "reply": {"result": {"workspace": "simulation", "exited": true}}
+  }
+}

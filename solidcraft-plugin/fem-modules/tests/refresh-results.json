@@ -1,0 +1,9 @@
+{
+  "entry": "refresh-results",
+  "description": "Reloads the results view; the sidecar owns the output files.",
+  "design": "box.sc",
+  "params": {},
+  "expect": {
+    "reply": {"result": {"status": "refreshed", "results": 0}}
+  }
+}
