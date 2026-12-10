@@ -556,6 +556,18 @@ if(FEM_WITH_DEALII)
         PROPERTIES LABELS "multiphase" TIMEOUT 600
       )
 
+      # Volume-of-fluid interface capturing on FE_DGQ(0) with bounded
+      # compressive FCT advection, verified on Zalesak's rotating slotted disk
+      # (volume error, [0,1] bounds, L1 refinement) and a dam-break smoke case.
+      # See tests/test_vof.cc.
+      add_executable(test_vof tests/test_vof.cc)
+      target_link_libraries(test_vof fem_solvers)
+      deal_ii_setup_target(test_vof)
+      add_test(NAME solvers.vof COMMAND test_vof)
+      set_tests_properties(solvers.vof
+        PROPERTIES LABELS "multiphase" TIMEOUT 600
+      )
+
       add_executable(test_fsi tests/test_fsi.cc)
       target_link_libraries(test_fsi fem_solvers)
       deal_ii_setup_target(test_fsi)
