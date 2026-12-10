@@ -6,8 +6,9 @@ build; only the toolchain and the service implementation differ.
 
 Verified with Emscripten 7.0.2 (Homebrew), Rust 1.97.1, CMake 4.5 and Slint
 1.19.1 built from source: `fem_ui.js` and `fem_ui.wasm` are produced and served.
-The page has not been opened in a browser from this environment (no browser was
-available), so rendering is untested; the build and the asset serving are.
+The page has since been opened in headless Chromium (Playwright, WebGL 2 via
+SwiftShader): the Slint window boots, renders at a non-zero size and logs no
+console or page errors. `scripts/test_web_ui.mjs` automates that check.
 
 ## Prerequisites
 
@@ -75,6 +76,46 @@ by adding `ENV.SLINT_BACKEND = "emscripten-software"` to the module's `preRun`
 hook, or drop FemtoVG from the build with
 `-DSLINT_FEATURE_RENDERER_FEMTOVG=OFF`.
 
+## Headless browser test
+
+`scripts/test_web_ui.mjs` serves `build-web/ui/` on an ephemeral local port,
+opens `index.html` in headless Chromium, waits for the WASM app to boot,
+asserts there are no console errors or page errors, asserts the Slint canvas
+exists with a non-zero size, and writes a screenshot to
+`build-web/web-test-artifacts/fem-ui.png`.
+
+```sh
+npm install --prefix tooling/web-test
+npx --prefix tooling/web-test playwright install chromium
+node scripts/test_web_ui.mjs
+```
+
+With a system Chrome instead of the Playwright download, skip the second
+command and run `PLAYWRIGHT_CHANNEL=chrome node scripts/test_web_ui.mjs`.
+
+Environment overrides: `FEM_WEB_BUILD_DIR` (default `build-web/ui`),
+`FEM_WEB_ARTIFACT_DIR` (default `build-web/web-test-artifacts`),
+`FEM_WEB_BOOT_TIMEOUT_MS` (default `120000`), `CHROME_PATH`,
+`PLAYWRIGHT_CHANNEL` and `CDP_ENDPOINT`.
+
+`CDP_ENDPOINT` connects to an already running Chrome instead of launching one,
+for sandboxes that forbid starting a browser process. In the Carter agent
+sandbox, Chromium aborts at startup (SIGABRT, exit 134) before it creates its
+profile directory when it is spawned by the agent shell, while a Chrome started
+from the user session works:
+
+```sh
+open -na "/Applications/Google Chrome.app" --args --headless \
+  --remote-debugging-port=9222 --user-data-dir="$TMPDIR/fem-chrome" about:blank
+CDP_ENDPOINT=http://127.0.0.1:9222 node scripts/test_web_ui.mjs
+```
+
+That setup passes: canvas 1360x860 px backed by
+`WebGL 2.0 (OpenGL ES 3.0 Chromium)`, no console errors and no page errors.
+`Module.calledRun` stays `false` by design: Slint's `run()` hands control back
+to the browser by throwing, so Emscripten never reaches its post-`main`
+bookkeeping.
+
 ## Backend
 
 The web build compiles `fem_service_factory_web.cc`, which returns
@@ -137,9 +178,10 @@ and in `fem_sidecar --help`; the sidecar uses the vendored cpp-httplib
 
 ### Browser runtime caveats
 
-- **Rendering is untested.** No browser was available in this environment; the
-  build, the asset serving and the JavaScript/wasm bridge were checked, not
-  the painted UI.
+- **Rendering is verified headlessly only.** The browser test checks boot, the
+  canvas size and the absence of console/page errors; it does not compare the
+  painted pixels to a reference, and desktop-only interactions (file dialogs,
+  sidecar requests) are not exercised.
 - **Serve over HTTP.** Browsers refuse `file://` pages, and `fetch` from one
   needs the page on an origin: use the `python3 -m http.server` command above.
 - **The sidecar must be running.** There is no retry: a failed fetch is
