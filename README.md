@@ -66,6 +66,7 @@ Work briefs are in `docs/tasks/`.
 ## Documentation
 
 - [Development guide](docs/development.md)
+- [Project status](docs/project-status.md)
 - [ANSYS module coverage study](docs/ansys-coverage.md)
 - [UX and API roadmap](docs/ux-api-roadmap.md)
 - [ADR 0001: mesh pipeline](docs/adr/0001-mesh-pipeline.md)
