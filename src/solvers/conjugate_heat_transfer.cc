@@ -1206,6 +1206,7 @@ template <int dim> void ConjugateHeatTransfer<dim>::run() {
   interface_flux_residual_ = 0.0;
   inlet_heat_flow_ = 0.0;
   outlet_heat_flow_ = 0.0;
+  temperature_l2_norm_ = 0.0;
   energy_imbalance_ = 0.0;
   velocity_l2_norm_ = 0.0;
   pressure_l2_norm_ = 0.0;
@@ -1569,6 +1570,7 @@ template <int dim> void ConjugateHeatTransfer<dim>::solve() {
     coupling_residual_ = residual;
     interface_temperature_jump_ = field_max_norm(increment);
     interface_heat_flow_ = interface_heat_flow;
+    temperature_l2_norm_ = fluid.temperature_solution.l2_norm();
     velocity_l2_norm_ = fluid.velocity_l2;
     pressure_l2_norm_ = fluid.pressure_l2;
     outflow_ = fluid.outflow;
