@@ -83,15 +83,38 @@ deal.II solver, so the service forwards the study to a `fem_sidecar` running
 the solver (on the same machine or any reachable host):
 
 - `open_step(path)` records the mesh path and `select_module(id)` the module;
-  `run_solver()` POSTs the study document to `/api/studies` and reads the
-  result document back. `generate_mesh()` does not call the server: the
-  sidecar does not mesh STEP, so open an existing `.msh` file.
-- The POST is an asynchronous `fetch` issued through `EM_ASM` (the HTTP bridge
-  exists only in the WASM build). `run_solver()` returns immediately; the
-  status bar shows the request status and, on the next status read, the
-  response summary. The UI gets no event when the response arrives (the job has
-  already completed), and the Results panel still reads result files, not API
-  responses: feeding the response back into the UI is a follow-up.
+  `run_solver()` POSTs that selection to `/api/studies`.
+- The **Submit study** button in the Results details panel POSTs the active
+  project study (mesh, materials, boundary conditions, solver parameters)
+  through `FemService::submit_study`, so the sidecar receives exactly the
+  document the project holds.
+- `generate_mesh()` does not call the server: the sidecar does not mesh STEP,
+  so open an existing `.msh` file.
+
+### The async contract
+
+`submit_study()` reports progress through a `StudySubmissionCallback` whose
+`state` walks `pending` (the UI queued the request) -> `running` (the request
+was handed to the transport) -> `done` or `failed`:
+
+- The POST is an asynchronous `fetch` issued through `EM_JS` (the HTTP bridge
+  exists only in the WASM build). `submit_study()` returns immediately; in the
+  web build `std::thread` is not available, so the request is not offloaded to
+  a worker either.
+- When the promise settles, the JS callback stores the response body on
+  `Module.femRemoteResponse` and calls the exported `fem_remote_deliver()`.
+  That C++ function parses the response (HTTP status, `id`, `backend`,
+  `status`, `iterations`, `outputs`, `error`) and invokes the submission
+  callback.
+- The fetch callback runs outside Slint's event loop. It must never touch the
+  window: `ui/main.cc` only posts the update with
+  `slint::invoke_from_event_loop`, which then updates the status bar and the
+  `result-*` properties of the Results panel on the UI thread.
+- A response that arrives after the selection was reset is dropped; the
+  service tracks the request in flight.
+- Native builds (the test) use the vendored cpp-httplib client instead of
+  `fetch`. The callback then runs synchronously on the calling thread, but the
+  UI still posts it, so the contract is the same.
 
 Start the solver before the page, for example:
 
@@ -111,6 +134,24 @@ or set the `FEM_API_BASE_URL` environment variable. The sidecar binds
 can call it. The API contract is documented in `docs/solidcraft-integration.md`
 and in `fem_sidecar --help`; the sidecar uses the vendored cpp-httplib
 (`third_party/httplib`).
+
+### Browser runtime caveats
+
+- **Rendering is untested.** No browser was available in this environment; the
+  build, the asset serving and the JavaScript/wasm bridge were checked, not
+  the painted UI.
+- **Serve over HTTP.** Browsers refuse `file://` pages, and `fetch` from one
+  needs the page on an origin: use the `python3 -m http.server` command above.
+- **The sidecar must be running.** There is no retry: a failed fetch is
+  reported as `failed` with the transport error in the Results panel and the
+  log.
+- **No live solver progress.** `POST /api/studies` answers only after the
+  solve finished, so the panel shows `running` for the whole solve and then
+  `done`/`failed`; it cannot stream iterations.
+- **Output paths are sidecar paths.** The `outputs` list is what the native
+  solver wrote, so it is not necessarily reachable from the browser.
+- **One window, no interpreter, no copy/paste or IME** (Slint-on-the-web
+  limits), described at the end of this file.
 
 The default Emscripten build has no pthreads, so `std::thread` cannot start.
 `JobRunner` detects that at compile time and runs submitted jobs inline on the

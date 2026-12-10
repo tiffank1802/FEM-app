@@ -10,15 +10,17 @@ export struct DetailField {
 /// Context panel: shows the fields of the selected project, study or step.
 ///
 /// The C++ side builds `fields` from the project model for every selection.
-/// The Results step additionally exposes the result summary widgets, fed by
-/// the existing result_summary reader.
+/// The Results step additionally exposes the result summary widgets and the
+/// study submission controls, fed by the C++ side (ui/main.cc).
 export component DetailsPanel inherits Rectangle {
     in property <string> title: "";
     in property <string> subtitle: "";
     in property <string> kind: "project";
     in property <[DetailField]> fields;
     in property <string> study-id: "";
+    in property <bool> busy: false;
 
+    in-out property <string> mesh-path: "";
     in-out property <string> result-path: "";
     in property <string> result-backend: "-";
     in property <string> result-status: "no results";
@@ -27,6 +29,8 @@ export component DetailsPanel inherits Rectangle {
     in property <string> result-error: "";
 
     callback load-results();
+    callback submit-study();
+    callback mesh-path-set(string);
     callback remove-study(string);
 
     width: 320px;
@@ -77,6 +81,29 @@ export component DetailsPanel inherits Rectangle {
                     spacing: 6px;
 
                     Text {
+                        text: "Mesh file";
+                        color: Theme.text-muted;
+                        font-size: 10px;
+                    }
+                    LineEdit {
+                        text <=> mesh-path;
+                    }
+                    Button {
+                        text: "Set mesh file";
+                        enabled: !busy;
+                        clicked => {
+                            mesh-path-set(mesh-path);
+                        }
+                    }
+                    Button {
+                        text: "Submit study";
+                        enabled: !busy;
+                        clicked => {
+                            submit-study();
+                        }
+                    }
+
+                    Text {
                         text: "Result file";
                         color: Theme.text-muted;
                         font-size: 10px;
@@ -98,7 +125,10 @@ export component DetailsPanel inherits Rectangle {
                     }
                     Text {
                         text: "Status: " + result-status;
-                        color: result-status == "failed" ? Theme.danger : Theme.text;
+                        color: result-status == "failed" ? Theme.danger
+                            : result-status == "pending" || result-status == "running"
+                                ? Theme.warning
+                            : Theme.text;
                         font-size: 12px;
                         font-weight: 600;
                     }
