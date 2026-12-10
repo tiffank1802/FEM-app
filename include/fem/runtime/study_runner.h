@@ -23,8 +23,13 @@ public:
   explicit StudyRunner(BackendRegistry &registry);
 
   /// Validates @p study, selects a backend and runs it.
-  /// Throws std::invalid_argument for an invalid study and std::runtime_error
-  /// when no backend supports the module. Backend exceptions propagate.
+  ///
+  /// The selection honours the study's `backend` solver parameter (see
+  /// BackendRegistry::backend_for(const Study &)); without it the module
+  /// default is used. Throws std::invalid_argument for an invalid study, an
+  /// unknown backend id or a backend that does not support the module, and
+  /// std::runtime_error when no backend supports the module. Backend
+  /// exceptions propagate.
   StudyResult run(const Study &study);
 
 private:

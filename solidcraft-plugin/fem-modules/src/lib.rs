@@ -56,7 +56,7 @@ const MODULES: &[ModuleSpec] = &[
         material: "steel",
         material_properties: "E=210 GPa; nu=0.3; rho=7850 kg/m3",
         boundary_conditions: "fixed=all",
-        solver_parameters: "backend=dealii; linear_solver=direct; tolerance=1e-8",
+        solver_parameters: "backend=dealii-elasticity; linear_solver=direct; tolerance=1e-8",
     },
     ModuleSpec {
         entry: "modal",
@@ -65,7 +65,7 @@ const MODULES: &[ModuleSpec] = &[
         material: "steel",
         material_properties: "E=210 GPa; nu=0.3; rho=7850 kg/m3",
         boundary_conditions: "fixed=all",
-        solver_parameters: "backend=dealii; modes=10; tolerance=1e-8",
+        solver_parameters: "backend=dealii-modal; modes=10; tolerance=1e-8",
     },
     ModuleSpec {
         entry: "thermal",
@@ -74,7 +74,7 @@ const MODULES: &[ModuleSpec] = &[
         material: "steel",
         material_properties: "k=45 W/(m K); rho=7850 kg/m3; cp=470 J/(kg K)",
         boundary_conditions: "temperature=20 degC",
-        solver_parameters: "backend=dealii; analysis=steady",
+        solver_parameters: "backend=dealii-thermal; analysis=steady",
     },
     ModuleSpec {
         entry: "acoustics",
@@ -83,7 +83,7 @@ const MODULES: &[ModuleSpec] = &[
         material: "air",
         material_properties: "rho=1.204 kg/m3; c=343 m/s",
         boundary_conditions: "radiation=open",
-        solver_parameters: "backend=dealii; frequency=1000 Hz",
+        solver_parameters: "backend=dealii-acoustics; frequency=1000 Hz",
     },
     ModuleSpec {
         entry: "electromagnetics",
@@ -101,7 +101,7 @@ const MODULES: &[ModuleSpec] = &[
         material: "air",
         material_properties: "rho=1.204 kg/m3; mu=1.81e-5 Pa s",
         boundary_conditions: "inlet=1 m/s; outlet=0 Pa",
-        solver_parameters: "backend=dealii; solver=stokes",
+        solver_parameters: "backend=dealii-stokes; solver=stokes",
     },
     ModuleSpec {
         entry: "multiphysics",
@@ -110,7 +110,7 @@ const MODULES: &[ModuleSpec] = &[
         material: "steel",
         material_properties: "E=210 GPa; nu=0.3; rho=7850 kg/m3; k=45 W/(m K)",
         boundary_conditions: "fixed=all; temperature=20 degC",
-        solver_parameters: "backend=dealii; coupling=partitioned",
+        solver_parameters: "backend=dealii-cht; coupling=partitioned",
     },
     ModuleSpec {
         entry: "optimization",

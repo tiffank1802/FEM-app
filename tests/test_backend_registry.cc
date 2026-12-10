@@ -135,6 +135,55 @@ int main() {
   check(fem::to_string(fem::ExecutionModel::serial) == "serial", "serial has a label");
   check(fem::to_string(fem::ExecutionModel::mpi_gpu) == "mpi_gpu", "mpi_gpu has a label");
 
+  // Explicit selection: the `backend` solver parameter picks by id, and
+  // without it the module default (first registered) is used.
+  {
+    fem::Study study;
+    study.module = fem::ModuleId::modal;
+    study.mesh_path = "fixtures/2d/square.msh";
+    study.materials = {{"domain", "steel"}};
+
+    check(registry.backend_for(study).info().id == "dealii",
+          "without a backend parameter the module default is selected");
+
+    study.solver_parameters["backend"] = "kratos";
+    check(registry.backend_for(study).info().id == "kratos",
+          "the backend parameter selects by id, not by registration order");
+
+    const fem::BackendRegistry &const_registry = registry;
+    check(const_registry.backend_for(study).info().id == "kratos",
+          "the const overload selects the same backend");
+
+    study.solver_parameters["backend"] = "nonexistent";
+    bool threw = false;
+    std::string message;
+    try {
+      registry.backend_for(study);
+    } catch (const std::invalid_argument &error) {
+      threw = true;
+      message = error.what();
+    }
+    check(threw, "an unknown backend id is rejected");
+    check(message.find("nonexistent") != std::string::npos,
+          "the unknown backend error names the requested id");
+    check(message.find("dealii") != std::string::npos,
+          "the unknown backend error lists the registered ids");
+
+    study.solver_parameters["backend"] = "openfoam"; // registered for cfd only
+    threw = false;
+    message.clear();
+    try {
+      registry.backend_for(study);
+    } catch (const std::invalid_argument &error) {
+      threw = true;
+      message = error.what();
+    }
+    check(threw, "a backend that does not support the module is rejected");
+    check(message.find("openfoam") != std::string::npos &&
+              message.find("modal") != std::string::npos,
+          "the unsupported-module error names the backend and the module");
+  }
+
   // The fake exercises the lifecycle hooks a real backend must implement.
   auto fake = make_backend(make_info("probe", {fem::ModuleId::thermal}));
   FakeBackend *probe = fake.get();

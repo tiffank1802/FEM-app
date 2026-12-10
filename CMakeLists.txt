@@ -843,6 +843,21 @@ if(FEM_WITH_DEALII)
         PROPERTIES LABELS "sidecar" TIMEOUT 600
       )
 
+      # Registry coverage of the sidecar: the startup listing must name every
+      # backend, and one small study per newly registered backend selects it
+      # explicitly. Writes the hypercube meshes some backends need.
+      add_executable(test_fem_sidecar_registry tests/test_fem_sidecar_registry.cc)
+      target_link_libraries(test_fem_sidecar_registry fem_contracts)
+      target_compile_definitions(test_fem_sidecar_registry PRIVATE
+        FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+        SIDECAR_BIN="$<TARGET_FILE:fem_sidecar>"
+      )
+      add_dependencies(test_fem_sidecar_registry fem_sidecar)
+      add_test(NAME apps.fem_sidecar_registry COMMAND test_fem_sidecar_registry)
+      set_tests_properties(apps.fem_sidecar_registry
+        PROPERTIES LABELS "sidecar" TIMEOUT 900
+      )
+
       # HTTP API of the sidecar, driven from a native socket client:
       # the binary binds an ephemeral port (--http 0), a study is POSTed,
       # its stored result is fetched, and the error paths are checked. It is

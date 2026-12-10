@@ -30,6 +30,21 @@ public:
   /// Non-const overload for callers that prepare and run the backend.
   SolverBackend &backend_for(ModuleId module);
 
+  /// Returns the backend @p study selects.
+  ///
+  /// A `backend` solver parameter selects a backend by id, which is how a
+  /// study picks one of several backends that support its module (for
+  /// example the serial or the MPI-parallel elasticity solver). Without the
+  /// parameter the module default is used, i.e. backend_for(study.module).
+  ///
+  /// Throws std::invalid_argument when the requested id is unknown or the
+  /// backend does not support the study's module, and std::runtime_error
+  /// when no backend supports the module.
+  const SolverBackend &backend_for(const Study &study) const;
+
+  /// Non-const overload for callers that prepare and run the backend.
+  SolverBackend &backend_for(const Study &study);
+
   /// Registered backends, in registration order.
   std::vector<const SolverBackend *> list_backends() const;
 

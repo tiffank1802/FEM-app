@@ -24,9 +24,15 @@ UI code; it only describes the panel as data.
      "mesh_path": "static-structural.msh",
      "materials": {"steel": "E=210 GPa; nu=0.3; rho=7850 kg/m3"},
      "boundary_conditions": {"fixed": "all"},
-     "solver_parameters": {"backend": "dealii", "linear_solver": "direct", "tolerance": "1e-8"}
+     "solver_parameters": {"backend": "dealii-elasticity", "linear_solver": "direct", "tolerance": "1e-8"}
    }
    ```
+
+   The `backend` solver parameter selects a solver backend by id (for
+   example `dealii-elasticity`, `dealii-parallel-elasticity`,
+   `dealii-thermal`); without it the sidecar runs the default backend of the
+   module. See the backend table in
+   [../../docs/solidcraft-integration.md](../../docs/solidcraft-integration.md#solver-backends).
 
 3. Returns the file names and `status: "queued-for-fem-sidecar"`.
 
