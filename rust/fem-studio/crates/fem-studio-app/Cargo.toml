@@ -1,0 +1,24 @@
+[package]
+name = "fem-studio-app"
+description = "FEM Studio desktop app: four workspaces on one shared document"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+default-run = "fem-studio"
+
+[[bin]]
+name = "fem-studio"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+fem-studio-core = { workspace = true }
+fem-studio-viewport = { workspace = true }
+crossbeam-channel = { workspace = true }
+eframe = { workspace = true }
+egui = { workspace = true }
+ureq = { workspace = true }
