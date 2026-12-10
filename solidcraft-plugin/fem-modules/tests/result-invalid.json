@@ -1,0 +1,14 @@
+{
+  "entry": "refresh-results",
+  "description": "Malformed result JSON is reported in the panel instead of filling it.",
+  "design": "box.sc",
+  "params": {"result_path": "broken.result.json"},
+  "grants": {
+    "folders": [
+      {"name": "fem-studies", "read": true, "write": true, "from": "result-invalid-grant"}
+    ]
+  },
+  "expect": {
+    "reply": {"result": {"status": "invalid", "result": "broken.result.json", "outputs": 0}}
+  }
+}

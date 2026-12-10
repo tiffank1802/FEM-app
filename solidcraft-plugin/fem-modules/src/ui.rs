@@ -36,6 +36,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 use crate::host::{self, PluginError};
 use crate::json;
+use crate::result::ResultSummary;
+use crate::state::{self, WorkspaceState};
+use crate::GRANT;
 
 const UI_VERSION: u32 = 1;
 const PANEL_ID: &str = "fem-simulation";
@@ -213,7 +216,87 @@ const STUDY_FIELDS: &[FieldSpec] = &[
         choices: &[],
         on_change: Some(CREATE_STUDY),
     },
+    FieldSpec {
+        key: "mesh_path",
+        label: "Mesh file",
+        kind: FIELD_TEXT,
+        choices: &[],
+        on_change: Some(CREATE_STUDY),
+    },
+    FieldSpec {
+        key: "material",
+        label: "Material",
+        kind: FIELD_TEXT,
+        choices: &[],
+        on_change: Some(CREATE_STUDY),
+    },
+    FieldSpec {
+        key: "material_properties",
+        label: "Material properties",
+        kind: FIELD_TEXT,
+        choices: &[],
+        on_change: Some(CREATE_STUDY),
+    },
+    FieldSpec {
+        key: "boundary_conditions",
+        label: "Boundary conditions",
+        kind: FIELD_TEXT,
+        choices: &[],
+        on_change: Some(CREATE_STUDY),
+    },
+    FieldSpec {
+        key: "solver_parameters",
+        label: "Solver parameters",
+        kind: FIELD_TEXT,
+        choices: &[],
+        on_change: Some(CREATE_STUDY),
+    },
 ];
+
+/// The Results form: the result file to read (its change refreshes), then the
+/// fields the sidecar's result document fills. A field without `on_change` is
+/// read-only: the plugin sets it through `ui.set-data`.
+const RESULTS_FIELDS: &[FieldSpec] = &[
+    FieldSpec {
+        key: "result_path",
+        label: "Result file",
+        kind: FIELD_TEXT,
+        choices: &[],
+        on_change: Some(REFRESH_RESULTS),
+    },
+    FieldSpec {
+        key: "backend",
+        label: "Backend",
+        kind: FIELD_TEXT,
+        choices: &[],
+        on_change: None,
+    },
+    FieldSpec {
+        key: "status",
+        label: "Status",
+        kind: FIELD_TEXT,
+        choices: &[],
+        on_change: None,
+    },
+    FieldSpec {
+        key: "iterations",
+        label: "Iterations",
+        kind: FIELD_TEXT,
+        choices: &[],
+        on_change: None,
+    },
+    FieldSpec {
+        key: "error",
+        label: "Error",
+        kind: FIELD_TEXT,
+        choices: &[],
+        on_change: None,
+    },
+];
+
+/// The default result file: the sidecar writes `<study>.result.json` beside
+/// the study, and the Study form starts from `static-structural`.
+const DEFAULT_RESULT_PATH: &str = "static-structural.result.json";
 
 /// A growable buffer of canonical-ABI bytes.
 struct Area {
@@ -493,11 +576,15 @@ fn layout() -> Area {
     nodes.raw(&group_node(&[33, 34, 35, 36, 37]));
 
     // 39..42: Results.
-    nodes.raw(&text_node("The FEM sidecar writes results beside each study."));
+    nodes.raw(&text_node(
+        "The FEM sidecar writes <study>.result.json beside each study.",
+    ));
     nodes.raw(&empty_state_node(
         "No results yet: solve a study and its output files appear in the granted folder.",
     ));
-    nodes.raw(&text_node("Results view: planned"));
+    nodes.raw(&text_node(
+        "The Results panel reads it: set the result file and press Refresh results.",
+    ));
     nodes.raw(&group_node(&[39, 40, 41]));
 
     debug_assert_eq!(nodes.bytes.len() / NODE_BYTES, 43);
@@ -603,18 +690,20 @@ fn study_layout() -> Vec<u8> {
     })
 }
 
-/// Results (right or bottom): the solver output the sidecar leaves beside a
-/// study, and how far the read has gone.
+/// Results (right or bottom): the sidecar's result document, read from the
+/// granted folder, with the output files and how far the read has gone.
 fn results_layout() -> Vec<u8> {
     Nodes::new().root(|nodes| {
         let heading = nodes.text("Solver output");
-        let purpose =
-            nodes.text("The FEM sidecar writes results beside each study in the granted folder.");
+        let purpose = nodes.text(
+            "Reads <study>.result.json from the granted folder; the FEM sidecar writes it beside each study.",
+        );
+        let form = nodes.form("/results", RESULTS_FIELDS);
         let progress = nodes.progress("/solve/progress");
-        let list = nodes.item_list("/results", None);
+        let list = nodes.item_list("/results/outputs", None);
         let actions = nodes.actions(&[("Refresh results", REFRESH_RESULTS)]);
         let empty = nodes.empty_state("No results read yet: solve a study, then refresh.");
-        vec![heading, purpose, progress, list, actions, empty]
+        vec![heading, purpose, form, progress, list, actions, empty]
     })
 }
 
@@ -771,9 +860,23 @@ fn simulation_workspace() -> Vec<u8> {
 // Panel data
 // ---------------------------------------------------------------------------
 
+/// The module label for an entry id, as the Study form's choice field shows it.
+fn module_label(entry: &str) -> Option<&'static str> {
+    CATEGORIES
+        .iter()
+        .flat_map(|category| category.modules.iter())
+        .find(|module| module.entry == entry)
+        .map(|module| module.label)
+}
+
 /// Fill every workspace panel when the workspace opens. The host calls it as
 /// a read-only entry with `{"workspace": "simulation"}`; it updates only this
 /// plugin's own panels.
+///
+/// It reads the state saved in the design (capability `storage@0.1`) and fills
+/// the Study form and Results list with it. A new design, an older document, a
+/// malformed one or one from a newer plugin each get a message, and the last
+/// two are left untouched in the design.
 pub fn workspace_enter(workspace: &str) -> Result<String, PluginError> {
     let mut modules = Vec::new();
     let mut index = 0usize;
@@ -785,20 +888,92 @@ pub fn workspace_enter(workspace: &str) -> Result<String, PluginError> {
         }
     }
     host::ui_set_data(MODULES_PANEL, &modules)?;
+
+    let (restored, status, note) = match state::load() {
+        Ok(state::Loaded::Current(saved)) if module_label(&saved.module).is_some() => {
+            (Some(saved), "restored", String::from("Restored the Simulation state saved in this design."))
+        }
+        Ok(state::Loaded::Current(_)) => (
+            None,
+            "unsupported",
+            String::from(
+                "The saved Simulation state names a module this version does not have: it is kept unchanged and the workspace starts empty.",
+            ),
+        ),
+        Ok(state::Loaded::Older(saved)) if module_label(&saved.module).is_some() => (
+            Some(saved),
+            "older",
+            String::from("The saved Simulation state is in an older format: its known fields were restored."),
+        ),
+        Ok(state::Loaded::Older(_)) => (
+            None,
+            "older",
+            String::from("The saved Simulation state is in an older format: its module is unknown, so the workspace starts empty."),
+        ),
+        Ok(state::Loaded::Empty) => (
+            None,
+            "empty",
+            String::from("No saved Simulation state in this design: the fields start from the module defaults."),
+        ),
+        Ok(state::Loaded::Unsupported) => (
+            None,
+            "unsupported",
+            String::from(
+                "The Simulation state was saved by a newer version of the plugin: it is kept unchanged and the workspace starts empty.",
+            ),
+        ),
+        Ok(state::Loaded::Malformed) => (
+            None,
+            "malformed",
+            String::from("The saved Simulation state is malformed: it is kept unchanged and the workspace starts empty."),
+        ),
+        Err(error) => (
+            None,
+            "unavailable",
+            format!("The saved Simulation state could not be read: {error}"),
+        ),
+    };
+
+    let default_module = MODULE_CHOICES[0];
+    let empty = WorkspaceState::default();
+    let saved = restored.as_ref().unwrap_or(&empty);
+    let module = module_label(&saved.module).unwrap_or(default_module);
+    let study_name = if saved.study_name.is_empty() {
+        String::from("static-structural")
+    } else {
+        saved.study_name.clone()
+    };
     host::ui_set_data(
         STUDY_PANEL,
         &[
-            host::Datum::text("/study/module", MODULE_CHOICES[0]),
-            host::Datum::text("/study/study_name", "static-structural"),
+            host::Datum::text("/study/module", module),
+            host::Datum::text("/study/study_name", &study_name),
+            host::Datum::text("/study/mesh_path", &saved.mesh_path),
+            host::Datum::text("/study/material", &saved.material),
+            host::Datum::text("/study/material_properties", &saved.material_properties),
+            host::Datum::text("/study/boundary_conditions", &saved.boundary_conditions),
+            host::Datum::text("/study/solver_parameters", &saved.solver_parameters),
         ],
     )?;
-    host::ui_set_data(
-        RESULTS_PANEL,
-        &[
-            host::Datum::number("/solve/progress", 0.0),
-            host::Datum::text("/results/0/label", "No solver output read in this session."),
-        ],
-    )?;
+    // Point the Results panel at the last queued study's result file, when the
+    // saved state names one; the sidecar writes it beside the study document.
+    let result_path = match saved.last_result.strip_suffix(".study.json") {
+        Some(stem) if !stem.is_empty() => format!("{stem}.result.json"),
+        _ => String::from(DEFAULT_RESULT_PATH),
+    };
+    show_results(&ResultsView {
+        result_path: &result_path,
+        status: "No results read yet",
+        backend: "",
+        iterations: "",
+        error: if saved.last_result.is_empty() {
+            "Solve a study, then press Refresh results."
+        } else {
+            "The last study was queued: press Refresh results to read its result file."
+        },
+        outputs: &[],
+        progress: 0.0,
+    })?;
     host::ui_set_data(
         MESSAGES_PANEL,
         &[
@@ -806,19 +981,23 @@ pub fn workspace_enter(workspace: &str) -> Result<String, PluginError> {
                 "/messages/0/label",
                 format!("Entered the Simulation workspace ({workspace})."),
             ),
+            host::Datum::text("/messages/1/label", note),
             host::Datum::text(
-                "/messages/1/label",
+                "/messages/2/label",
                 "Studies go to fem-studies/<study>.study.json in the granted folder.",
             ),
             host::Datum::text(
-                "/messages/2/label",
+                "/messages/3/label",
                 "The FEM sidecar solves them; the plugin never starts it.",
             ),
         ],
     )?;
     Ok(format!(
-        "{{\"workspace\":{},\"entered\":true,\"modules\":{index}}}",
-        json::quoted(workspace)
+        "{{\"workspace\":{},\"entered\":true,\"modules\":{index},\"state\":{},\"module\":{},\"study_name\":{}}}",
+        json::quoted(workspace),
+        json::quoted(status),
+        json::quoted(module),
+        json::quoted(&study_name),
     ))
 }
 
@@ -831,28 +1010,165 @@ pub fn workspace_exit(workspace: &str) -> Result<String, PluginError> {
             format!("Left the Simulation workspace ({workspace})."),
         )],
     )?;
+    host::ui_clear_data(RESULTS_PANEL)?;
     host::ui_set_data(RESULTS_PANEL, &[host::Datum::number("/solve/progress", 0.0)])?;
     Ok(format!("{{\"workspace\":{},\"exited\":true}}", json::quoted(workspace)))
 }
 
-/// Reload the results view. A plugin entry is one-shot and the sidecar owns the
-/// output files, so the view restates the handoff instead of reading a solve.
-pub fn refresh_results() -> Result<String, PluginError> {
-    host::ui_set_data(
-        RESULTS_PANEL,
-        &[
-            host::Datum::number("/solve/progress", 0.0),
-            host::Datum::text("/results/0/label", "No solver output read in this session."),
-        ],
-    )?;
+/// Read the sidecar's result document and fill the Results panel.
+///
+/// `result_path` is relative to the granted `fem-studies` folder. A file that
+/// is not there is the panel's empty state; malformed JSON or a missing field
+/// is shown as an error, with the reply still successful so the panel keeps
+/// what it displays. The document is small: the whole file is read in one
+/// `files.read-file` call.
+pub fn refresh_results(result_path: &str) -> Result<String, PluginError> {
+    let summary = match host::files_read_file(GRANT, result_path) {
+        Ok(bytes) => match parse_summary(&bytes) {
+            Ok(summary) => summary,
+            Err(reason) => return report_problem(result_path, "invalid", &reason),
+        },
+        // files.read-file answers a missing file as invalid-input on "path".
+        Err(PluginError::InvalidInput { field, reason })
+            if field == "path" && reason == "no such file" =>
+        {
+            return report_problem(
+                result_path,
+                "missing",
+                &format!(
+                    "No result file {result_path} in the granted folder yet: solve the study, then refresh."
+                ),
+            )
+        }
+        Err(error) => return Err(error),
+    };
+
+    let iterations = match summary.iterations {
+        Some(number) => format!("{number}"),
+        None => String::from("-"),
+    };
+    let error = summary.error.clone().unwrap_or_default();
+    show_results(&ResultsView {
+        result_path,
+        status: &summary.status,
+        backend: &summary.backend,
+        iterations: &iterations,
+        error: &error,
+        outputs: &summary.outputs,
+        progress: 1.0,
+    })?;
+    note_results(&format!(
+        "Result file {result_path} read: {}, {} output(s).",
+        summary.status,
+        summary.outputs.len()
+    ))?;
+    Ok(reply(
+        &summary.status,
+        result_path,
+        Some(&summary.backend),
+        summary.iterations,
+        &summary.outputs,
+        summary.error.as_deref(),
+    ))
+}
+
+/// Show a read that did not produce a result document, and report it.
+fn report_problem(result_path: &str, status: &str, reason: &str) -> Result<String, PluginError> {
+    show_results(&ResultsView {
+        result_path,
+        status,
+        backend: "",
+        iterations: "",
+        error: reason,
+        outputs: &[],
+        progress: 0.0,
+    })?;
+    note_results(&format!("Result file {result_path}: {reason}"))?;
+    Ok(reply(status, result_path, None, None, &[], Some(reason)))
+}
+
+/// What the Results panel shows after one read.
+struct ResultsView<'a> {
+    result_path: &'a str,
+    status: &'a str,
+    backend: &'a str,
+    iterations: &'a str,
+    error: &'a str,
+    outputs: &'a [String],
+    progress: f64,
+}
+
+/// Replace the Results panel's data with one view. Clearing first drops rows
+/// of an earlier read that the new one does not set.
+fn show_results(view: &ResultsView) -> Result<(), PluginError> {
+    host::ui_clear_data(RESULTS_PANEL)?;
+    let mut data = vec![
+        host::Datum::number("/solve/progress", view.progress),
+        host::Datum::text("/results/result_path", view.result_path),
+        host::Datum::text("/results/status", view.status),
+        host::Datum::text("/results/backend", view.backend),
+        host::Datum::text("/results/iterations", view.iterations),
+        host::Datum::text("/results/error", view.error),
+    ];
+    for (index, output) in view.outputs.iter().enumerate() {
+        data.push(host::Datum::text(
+            format!("/results/outputs/{index}/label"),
+            output,
+        ));
+    }
+    host::ui_set_data(RESULTS_PANEL, &data)
+}
+
+/// Show one line in the Messages panel.
+fn note_results(message: &str) -> Result<(), PluginError> {
     host::ui_set_data(
         MESSAGES_PANEL,
-        &[host::Datum::text(
-            "/messages/0/label",
-            "Results refreshed: the FEM sidecar owns the output files.",
-        )],
-    )?;
-    Ok(String::from("{\"status\":\"refreshed\",\"results\":0}"))
+        &[host::Datum::text("/messages/0/label", message)],
+    )
+}
+
+/// Read the bytes as the sidecar's result document.
+fn parse_summary(document: &[u8]) -> Result<ResultSummary, String> {
+    let text = core::str::from_utf8(document)
+        .map_err(|_| String::from("the result file is not UTF-8 text"))?;
+    let parsed = json::parse(text).map_err(|reason| format!("not valid JSON: {reason}"))?;
+    ResultSummary::from_json(&parsed)
+}
+
+/// The entry's JSON reply: the read outcome and what it found. Numbers are
+/// written as JSON numbers; the text fields are escaped.
+fn reply(
+    status: &str,
+    result_path: &str,
+    backend: Option<&str>,
+    iterations: Option<f64>,
+    outputs: &[String],
+    error: Option<&str>,
+) -> String {
+    let mut out = String::from("{");
+    member(&mut out, "status", &json::quoted(status));
+    member(&mut out, "result", &json::quoted(result_path));
+    if let Some(backend) = backend {
+        member(&mut out, "backend", &json::quoted(backend));
+    }
+    if let Some(iterations) = iterations {
+        member(&mut out, "iterations", &format!("{iterations}"));
+    }
+    member(&mut out, "outputs", &format!("{}", outputs.len()));
+    if let Some(error) = error {
+        member(&mut out, "error", &json::quoted(error));
+    }
+    out.push('}');
+    out
+}
+
+fn member(out: &mut String, key: &str, value: &str) {
+    if out.len() > 1 {
+        out.push(',');
+    }
+    out.push_str(&json::quoted(key));
+    out.push(':');
+    out.push_str(value);
 }
 
 /// Show the latest study in the Messages panel. Best effort: a missing panel
@@ -865,6 +1181,36 @@ pub fn note_study(study: &str, module: &str) {
             format!("Queued {study} for module {module}."),
         )],
     );
+}
+
+/// The state saved in the design, for filling fields a caller left out. Best
+/// effort: an absent or unreadable document is none, never an error.
+pub fn saved_state() -> Option<WorkspaceState> {
+    match state::load() {
+        Ok(state::Loaded::Current(saved)) | Ok(state::Loaded::Older(saved)) => Some(saved),
+        _ => None,
+    }
+}
+
+/// Keep the state of the last study in the design's plugin storage. Best
+/// effort: the study file is already written, so a storage refusal is only
+/// reported in the Messages panel, never as a failed study. Returns what
+/// happened to the saved document, for the entry's reply.
+pub fn remember_study(saved: &WorkspaceState) -> &'static str {
+    let (message, status) = match state::save(saved) {
+        Ok(state::Saved::Written) => (String::from("Saved the Simulation state in the design."), "written"),
+        Ok(state::Saved::Patched) => (String::from("Updated the Simulation state in the design."), "patched"),
+        Ok(state::Saved::KeptNewer) => (
+            String::from("The design keeps Simulation data from a newer plugin version: it was left unchanged."),
+            "kept-newer",
+        ),
+        Err(error) => (format!("The Simulation state was not saved: {error}"), "failed"),
+    };
+    let _ = host::ui_set_data(
+        MESSAGES_PANEL,
+        &[host::Datum::text("/messages/1/label", message)],
+    );
+    status
 }
 
 fn panel(area: &mut Area, id: &str, title: &str, zones: &[u8], layout: &[u8]) {

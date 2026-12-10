@@ -1,0 +1,9 @@
+{
+  "entry": "workspace-enter",
+  "description": "An older state document restores its known fields; missing ones fall back to the module defaults.",
+  "design": "box-older.sc",
+  "params": {"workspace": "simulation"},
+  "expect": {
+    "reply": {"result": {"workspace": "simulation", "entered": true, "modules": 8, "state": "older", "module": "Modal", "study_name": "old-study"}}
+  }
+}

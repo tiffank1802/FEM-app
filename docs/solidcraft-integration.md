@@ -45,9 +45,11 @@ SolidCraft's plugin runtime executes **WebAssembly components** against
   budget discards the whole transaction, including files staged for writing.
 
 The `fem-modules` package ([`solidcraft-plugin/fem-modules`](../solidcraft-plugin/fem-modules))
-declares the capabilities `commands@0.2` and `ui@0.1`, the command group `file`,
-one folder grant `fem-studies` (read and write), and the single app command
-`file.export_step`. Its entries are placed on the Model tab in the workbench's
+declares the capabilities `commands@0.2`, `ui@0.1` and `storage@0.1`, the
+command group `file`, one folder grant `fem-studies` (read and write), and the
+app commands `file.export_step` plus the design storage's `storage.get`,
+`storage.set` and `storage.patch` (they act on the open design and need no
+command group). Its entries are placed on the Model tab in the workbench's
 own category groups - **Structures**, **Thermal**, **Fluids**,
 **Electromagnetics**, **Acoustics**, **Multiphysics**, **Optimization** - plus
 `create-study`, the panel's single action, which takes a `module` and runs it.
@@ -57,11 +59,24 @@ no plugin UI code.
 It also declares one host-drawn **Simulation** panel in the right dock
 (`fem-simulation`, UI version 1): a tab per category with a one-line
 description, the module buttons and a status badge; a **Study** tab with a form
-(module, study name), a **Create study** button, the file convention and an
-empty state; a **Results** tab with an empty state and a `planned` badge; and a
-status line. The manifest's `runtime.ui` declarations are what the approval
-screen shows; `ui-provider.describe` returns the same data and the host refuses
-a mismatch.
+(module, study name, mesh file, material and its properties, boundary
+conditions, solver parameters), a **Create study** button, the file convention
+and an empty state; a **Results** tab naming the result document, with an empty
+state that points at the Results panel; and a status line.
+It declares the **Simulation** workspace (`simulation`) too: Modules, Study,
+Results and Messages panels around the host's Browser and History, its own
+ribbon, and `workspace-enter` / `workspace-exit` hooks that fill the panels
+through `ui.set-data`. The manifest's `runtime.ui` declarations are what the
+approval screen shows; `ui-provider.describe` returns the same data and the
+host refuses a mismatch.
+
+The workspace keeps its state in the open design's plugin data
+(`storage@0.1`, data format 1): the module, the study fields and the last
+queued study are saved after a study run and restored when the workspace
+opens. The Results panel reads the sidecar's result document
+(`<study>.result.json`) from the granted folder: backend, status, iterations,
+output files and error, with a missing file as the empty state and a malformed
+one shown with its reason.
 
 The panel speaks the workbench's language, not a new one: the module and
 category names and the `prototype` / `planned` statuses come from
@@ -261,12 +276,12 @@ valid study document in a folder both programs can see. It is deliberately
 small, because the sandbox gives it no way to do more:
 
 - It cannot execute the solver (no process API).
-- It cannot wait for or display solver results (one-shot invocation, no
+- It cannot wait for a solve or show live solver state (one-shot invocation, no
   background execution; the panel/listener capabilities are for UI updates,
   not for starting jobs). The Simulation panel is static for the same reason:
-  it lists the modules with their status and file convention, but a call
-  cannot observe a running solve, so its status line names the output path
-  convention instead of live job state.
+  it lists the modules with their status and file convention, and the Results
+  panel reads the result document the sidecar already wrote, but a call cannot
+  observe a running solve.
 - It cannot read the results back into the design without another command
   surface (importing a mesh or field would be a separate plugin with `file`
   grants, and SolidCraft's plugin surface has no viewport overlay for fields).
@@ -307,39 +322,62 @@ The package was checked and tested with the SolidCraft CLI 0.57.0:
 $ solidcraft-cli plugin check fem-modules
 fem-modules 0.1.0 (command plugin): no problems
 entry   fem-modules.static-structural (command; fields: boundary_conditions, material, material_properties, mesh_path, solver_parameters, study_name)
-... (one line per entry, including create-study with module)
+... (one line per entry, including create-study with module and the study
+     fields, workspace-enter / workspace-exit with workspace and
+     refresh-results with result_path and study_name)
 
 $ solidcraft-cli plugin test fem-modules
-pass  acoustics, 318 ms
-pass  cfd, 78 ms
-pass  create-study, 71 ms
-pass  electromagnetics, 74 ms
-pass  modal, 88 ms
-pass  multiphysics, 68 ms
-pass  optimization, 82 ms
-pass  static-structural, 81 ms
-pass  thermal, 72 ms
-fem-modules 0.1.0: 9 passed, 0 failed, 0 skipped
+pass  acoustics, 397 ms
+pass  cfd, 212 ms
+pass  create-study-from-state (create-study), 236 ms
+pass  create-study-stored (create-study), 148 ms
+pass  create-study, 188 ms
+pass  electromagnetics, 182 ms
+pass  modal, 210 ms
+pass  multiphysics, 161 ms
+pass  optimization, 160 ms
+pass  refresh-results, 154 ms
+pass  result-invalid (refresh-results), 140 ms
+pass  result-refresh (refresh-results), 186 ms
+pass  static-structural, 187 ms
+pass  thermal, 301 ms
+pass  workspace-enter-malformed (workspace-enter), 128 ms
+pass  workspace-enter-newer (workspace-enter), 167 ms
+pass  workspace-enter-older (workspace-enter), 115 ms
+pass  workspace-enter-roundtrip (workspace-enter), 163 ms
+pass  workspace-enter-stored (workspace-enter), 139 ms
+pass  workspace-enter, 148 ms
+pass  workspace-exit, 181 ms
+fem-modules 0.1.0: 21 passed, 0 failed, 0 skipped
 ```
 
 `plugin check` validates the manifest, permissions, limits and the component's
 WIT world and version. `plugin test` installs the package in a scratch folder -
 which converts the panel's `describe` result and compares it with the manifest's
 declarations - and executes every entry on the real host with its real limits:
-each case exports a box design to STEP and checks the written study file. The
-study JSON was also read back with the workbench's C++ `fem::study_from_json`,
-which accepted it and re-serialised the same document.
+each study case exports a box design to STEP, checks the written study file and
+the storage state it saved, and the workspace cases run the enter hook against a
+design with no saved state, one with a hand-written state, one the plugin itself
+wrote, an older document, a newer data format and a malformed document. The
+result cases seed the granted folder with a real result document and a broken
+one, so `refresh-results` reads both. The study JSON was also read back with the
+workbench's C++ `fem::study_from_json`, which accepted it and re-serialised the
+same document.
 
 Known limits of this integration:
 
 - The plugin exports STEP only; the sidecar does the meshing. A study that
   needs a hand-made mesh can pass its relative path in `mesh_path`.
 - The plugin's fields are free-text parameter maps, not a typed per-module
-  form; the Study form carries only the module and the study name.
+  form; the Study form carries the module, the study name and each map as text.
 - The panel is static: the runtime gives a plugin no solver process to watch,
-  so it shows the file convention and a ready status, not live job state.
-- The panel's form fields run `create-study` through the host's panel action;
-  the plugin keeps no state between calls, so each action is a fresh study.
+  so it shows the file convention and a ready status, not live job state. The
+  Results panel reads the result document only when the user refreshes it, and
+  the plugin has no directory listing: it reads the one file the user names.
+- The panel's form fields run `create-study` through the host's panel action.
+  The workspace state is saved in the design by a study run only: opening or
+  leaving the workspace writes nothing, and a field edited but not committed to
+  a study is not saved.
 - The manifest schema of SolidCraft 0.57.0 accepts `initially_visible` and a
   `controls` widget, but the runtime `ui` interface it executes is the older
   four-field `panel-spec` with a `progress` widget. Declaring the newer shape
