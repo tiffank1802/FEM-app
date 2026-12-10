@@ -102,7 +102,7 @@ target_link_libraries(fem_ui PRIVATE
   fem_ui_views
   fem_ui_service
   fem_ui_jobs
-  fem_project
+  fem_study_edit
 )
 
 if(EMSCRIPTEN)
@@ -129,7 +129,7 @@ if(NOT EMSCRIPTEN)
     fem_ui_views
     fem_ui_service
     fem_ui_jobs
-    fem_project
+    fem_study_edit
   )
 endif()
 
@@ -145,7 +145,7 @@ if(NOT EMSCRIPTEN AND TARGET fem_ui_local_service)
     fem_ui_service
     fem_ui_local_service
     fem_ui_jobs
-    fem_project
+    fem_study_edit
   )
   deal_ii_setup_target(fem_ui_local)
 endif()

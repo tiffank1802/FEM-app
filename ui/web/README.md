@@ -141,8 +141,8 @@ sidecar result reaches the UI:
    The page gets its origin through `window.femApiBaseUrl`, injected before the
    module starts.
 2. The test selects the Results step, sets the mesh file, seeds the material
-   and solver parameters a loaded project would carry (the window has no editor
-   for them yet) and submits.
+   and solver parameters a loaded project would carry (the browser test cannot
+   type into the details panel editors) and submits.
 3. It waits until the `fetch` promise, `fem_remote_deliver()`,
    `slint::invoke_from_event_loop` and the posted UI update have run, then
    asserts the Results panel shows backend, status, iterations and outputs from

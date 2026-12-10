@@ -57,6 +57,12 @@ target_link_libraries(fem_api PUBLIC fem_commands fem_contracts fem_materials fe
 add_library(fem_materials src/materials/material_card.cc)
 target_link_libraries(fem_materials PUBLIC fem_contracts)
 
+# Details-panel mutations on one study payload (materials, boundary
+# conditions, solver parameters, mesh path). Pure C++, shared by the Slint
+# callbacks in ui/main.cc and the tests.
+add_library(fem_study_edit src/project/study_edit.cc)
+target_link_libraries(fem_study_edit PUBLIC fem_contracts fem_materials fem_project)
+
 include(CTest)
 
 if(BUILD_TESTING)
@@ -152,6 +158,11 @@ if(BUILD_TESTING)
   target_link_libraries(test_project PRIVATE fem_project)
   add_test(NAME project.model COMMAND test_project)
   set_tests_properties(project.model PROPERTIES LABELS "contracts")
+
+  add_executable(test_study_edit tests/test_study_edit.cc)
+  target_link_libraries(test_study_edit PRIVATE fem_study_edit)
+  add_test(NAME project.study_edit COMMAND test_study_edit)
+  set_tests_properties(project.study_edit PROPERTIES LABELS "contracts")
 
   add_executable(test_workbench_service tests/test_workbench_service.cc)
   target_link_libraries(test_workbench_service PRIVATE fem_api)

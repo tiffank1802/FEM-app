@@ -33,6 +33,12 @@ export component MainWindow inherits Window {
     in-out property <[DetailField]> details-fields;
     in-out property <string> details-study-id: "";
     in-out property <string> details-mesh-path: "";
+    in-out property <string> details-material-group: "";
+    in-out property <string> details-material-properties: "";
+    in-out property <string> details-boundary-name: "";
+    in-out property <string> details-boundary-condition: "";
+    in-out property <string> details-solver-degree: "";
+    in-out property <string> details-solver-tolerance: "";
 
     in-out property <string> status: "Ready";
     in-out property <bool> busy: false;
@@ -56,6 +62,11 @@ export component MainWindow inherits Window {
     callback submit-study();
     callback mesh-path-set(string);
     callback remove-study(string);
+    callback apply-material(string, string);
+    callback remove-material(string);
+    callback apply-boundary-condition(string, string);
+    callback remove-boundary-condition(string);
+    callback apply-solver-parameters(string, string);
 
     VerticalLayout {
         // Toolbar: project identity and the main actions.
@@ -180,6 +191,12 @@ export component MainWindow inherits Window {
                 study-id: details-study-id;
                 busy: root.busy;
                 mesh-path <=> root.details-mesh-path;
+                material-group <=> root.details-material-group;
+                material-properties <=> root.details-material-properties;
+                boundary-name <=> root.details-boundary-name;
+                boundary-condition <=> root.details-boundary-condition;
+                solver-degree <=> root.details-solver-degree;
+                solver-tolerance <=> root.details-solver-tolerance;
                 result-path <=> root.result-path;
                 result-backend: root.result-backend;
                 result-status: root.result-status;
@@ -197,6 +214,21 @@ export component MainWindow inherits Window {
                 }
                 remove-study(id) => {
                     root.remove-study(id);
+                }
+                apply-material(group, properties) => {
+                    root.apply-material(group, properties);
+                }
+                remove-material(group) => {
+                    root.remove-material(group);
+                }
+                apply-boundary-condition(name, condition) => {
+                    root.apply-boundary-condition(name, condition);
+                }
+                remove-boundary-condition(name) => {
+                    root.remove-boundary-condition(name);
+                }
+                apply-solver-parameters(degree, tolerance) => {
+                    root.apply-solver-parameters(degree, tolerance);
                 }
             }
         }

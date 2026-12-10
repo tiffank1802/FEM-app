@@ -50,8 +50,11 @@ labels, not design data.
 The components are dumb: they render `[TreeNode]`, `[StepCard]`,
 `[DetailField]` and `[LogLine]` models and emit callbacks
 (`node-selected`, `step-selected`, `module-selected`, `new-study`,
-`open-step`, `export-mesh`, `run-solver`, `load-results`, `remove-study`).
-`ui/main.cc` owns the state and answers every callback.
+`open-step`, `export-mesh`, `run-solver`, `load-results`, `remove-study`,
+`mesh-path-set`, `apply-material`, `remove-material`,
+`apply-boundary-condition`, `remove-boundary-condition`,
+`apply-solver-parameters`). `ui/main.cc` owns the state and answers every
+callback.
 
 ## Project model
 
@@ -153,11 +156,11 @@ shows:
 |---|---|
 | Project | project name, study count, active study |
 | Study | id, module and status, mesh file, counts of materials/BCs/solver parameters |
-| Geometry step | module, mesh file |
-| Mesh step | mesh file |
-| Materials step | one field per material entry |
-| Boundary conditions step | one field per boundary condition |
-| Solver step | one field per solver parameter |
+| Geometry step | module, mesh file, editable mesh path |
+| Mesh step | editable mesh path |
+| Materials step | one field per material entry, plus the group/properties editor with Apply/Remove |
+| Boundary conditions step | one field per boundary condition, plus the name/condition editor with Apply/Remove |
+| Solver step | one field per solver parameter, plus degree/tolerance editors with Apply |
 | Results step | mesh file plus the result summary widgets |
 
 The step mapping is positional: the first two steps are always Geometry and
@@ -165,6 +168,37 @@ Mesh, the last one is always Results, and the middle steps map to
 materials/boundary conditions/solver. The catalogue defines six steps for most
 modules and five for some, so a five-step module has no separate solver
 section; its parameters are still visible on the study node.
+
+## Editing a study
+
+The details panel edits the active study instead of relying on the defaults
+seeded at submit time. The mutations live in
+`include/fem/project/study_edit.h` (library `fem_study_edit`) as pure C++
+functions shared by the Slint callbacks and `tests/test_study_edit.cc`:
+
+| Helper | Effect |
+|---|---|
+| `set_material(project, id, group, properties)` | `materials[group] = properties` |
+| `remove_material(project, id, group)` | erases the group, returns whether it existed |
+| `set_boundary_condition(project, id, name, condition)` | `boundary_conditions[name] = condition` |
+| `remove_boundary_condition(project, id, name)` | erases the entry |
+| `set_solver_parameter(project, id, name, value)` | `solver_parameters[name] = value` |
+| `set_mesh_path(project, id, path)` | replaces the study mesh path (empty clears it) |
+
+Every helper throws `std::out_of_range` for an unknown study id and
+`std::invalid_argument` for an empty name or value. `set_material()` validates
+the `domain` solver material through `MaterialCard`: values with a unit
+(`E=210 GPa`) are parsed and converted, bare numbers (`E=210000`) are only
+range-checked because the solver vocabulary already fixes the unit, and
+physical constraints (positive E/density, Poisson ratio in (-1, 0.5)) are
+enforced. Keys the card does not know (`yield_stress`, ...) stay opaque for the
+backend.
+
+The panel prefills the editors with the first entry of the map, so an existing
+material or boundary condition can be edited or removed without retyping it.
+After every Apply/Remove the callback rebuilds the tree and the details panel
+from the project, so the change is visible immediately. The defaults seeded by
+**Submit study** remain as a fallback for a study that was never edited.
 
 ## Building and testing
 
@@ -175,8 +209,11 @@ ctest --test-dir build --output-on-failure
 ```
 
 `project.model` (`tests/test_project.cc`, label `contracts`) covers the model
-API, validation and JSON round-trips. The Slint shell builds without deal.II as
-`fem_ui`; `fem_ui_local` is only added when both Slint and deal.II are found.
+API, validation and JSON round-trips; `project.study_edit`
+(`tests/test_study_edit.cc`) covers the details-panel mutation helpers,
+including invalid material properties and unknown study ids. The Slint shell
+builds without deal.II as `fem_ui`; `fem_ui_local` is only added when both
+Slint and deal.II are found.
 
 ## Limitations
 
