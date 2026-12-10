@@ -293,6 +293,23 @@ if(FEM_WITH_DEALII)
           PROPERTIES LABELS "mpi;electromagnetics" TIMEOUT 900
         )
 
+        # MPI-parallel 2D magnetostatics on the disk benchmark of the serial
+        # magnetostatics test: A_z L2 norm and |B| at probe radii against the
+        # serial backend and the analytical solution, plus 1-rank vs 2-rank
+        # independence. See tests/test_mpi_magnetostatics.cc.
+        add_executable(test_mpi_magnetostatics tests/test_mpi_magnetostatics.cc)
+        target_link_libraries(test_mpi_magnetostatics fem_solvers)
+        deal_ii_setup_target(test_mpi_magnetostatics)
+        add_test(NAME solvers.mpi_magnetostatics
+          COMMAND ${DEAL_II_MPIEXEC} ${DEAL_II_MPIEXEC_NUMPROC_FLAG} 2
+                  ${DEAL_II_MPIEXEC_PREFLAGS}
+                  $<TARGET_FILE:test_mpi_magnetostatics>
+                  ${DEAL_II_MPIEXEC_POSTFLAGS}
+        )
+        set_tests_properties(solvers.mpi_magnetostatics
+          PROPERTIES LABELS "mpi;electromagnetics" TIMEOUT 900
+        )
+
         # MPI-parallel Stokes on the Poiseuille channel benchmark of the
         # serial test. Runs with 2 ranks and checks the velocity L2 error
         # against the exact profile, agreement with the serial Stokes

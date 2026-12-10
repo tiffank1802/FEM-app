@@ -32,6 +32,7 @@ add_library(fem_solvers
   solvers/parallel_contact.cc
   solvers/parallel_elasticity.cc
   solvers/parallel_heat_transfer.cc
+  solvers/parallel_magnetostatics.cc
   solvers/parallel_maxwell.cc
   solvers/parallel_modal_analysis.cc
   solvers/parallel_plasticity.cc
