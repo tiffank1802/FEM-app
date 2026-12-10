@@ -1,13 +1,18 @@
-//! Parametric geometry and the display mesh derived from it.
+//! Geometry primitives and the display mesh rebuilt from the feature tree.
 //!
-//! The skeleton ships one parametric part, a rectangular plate with a central
-//! circular hole. The parameters are the editable source of truth; the
-//! vertices, faces and edges are regenerated from them and consumed by every
-//! workspace (3D viewport, sheet views and render preview).
+//! [`Vec3`], [`Face`] and [`Mesh`] are the plain mesh types every workspace
+//! consumes. [`Geometry`] adds one [`FaceTag`] per face so the studio knows
+//! which feature produced it, and derives the invariants the drawing views and
+//! tests use (dimensions, volume, faces of a feature).
 
+use crate::csg::Polygon;
+use crate::model::FeatureId;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::{Add, Mul, Neg, Sub};
+
+/// Vertices closer than this are welded into one (millimetres).
+const WELD_DISTANCE: f32 = 1e-4;
 
 /// A point or direction in millimetres.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -95,66 +100,29 @@ impl Neg for Vec3 {
     }
 }
 
-/// The editable parameters of the plate-with-hole part, in millimetres.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct PlateParams {
-    pub width: f32,
-    pub height: f32,
-    pub thickness: f32,
-    pub hole_radius: f32,
-    /// Vertices around the hole and the outer boundary.
-    pub radial_segments: usize,
-    /// Rings between the hole and the outer boundary.
-    pub ring_segments: usize,
+/// Which part of a feature a face belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FaceRole {
+    /// Top or bottom cap of an extruded profile.
+    Cap,
+    /// Side wall of an extruded profile.
+    Wall,
+    /// Wall of a drilled hole.
+    HoleWall,
+    /// Surface left by a boolean cut.
+    Cut,
 }
 
-impl Default for PlateParams {
-    fn default() -> Self {
-        Self {
-            width: 200.0,
-            height: 100.0,
-            thickness: 5.0,
-            hole_radius: 20.0,
-            radial_segments: 32,
-            ring_segments: 4,
-        }
-    }
+/// The feature and role that produced one face of a [`Geometry`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FaceTag {
+    pub feature: FeatureId,
+    pub role: FaceRole,
 }
 
-impl PlateParams {
-    /// The parameters with every value brought into the range the mesh
-    /// generator can handle. Callers keep editing their own values; the
-    /// geometry stores the sanitised copy it was built from.
-    pub fn sanitized(&self) -> Self {
-        let width = if self.width.is_finite() {
-            self.width.clamp(10.0, 10_000.0)
-        } else {
-            200.0
-        };
-        let height = if self.height.is_finite() {
-            self.height.clamp(10.0, 10_000.0)
-        } else {
-            100.0
-        };
-        let thickness = if self.thickness.is_finite() {
-            self.thickness.clamp(0.1, 1_000.0)
-        } else {
-            5.0
-        };
-        let limit = width.min(height) * 0.45;
-        let hole_radius = if self.hole_radius.is_finite() {
-            self.hole_radius.clamp(0.5, limit)
-        } else {
-            20.0
-        };
-        Self {
-            width,
-            height,
-            thickness,
-            hole_radius,
-            radial_segments: self.radial_segments.clamp(3, 256),
-            ring_segments: self.ring_segments.clamp(1, 64),
-        }
+impl FaceTag {
+    pub fn new(feature: FeatureId, role: FaceRole) -> Self {
+        Self { feature, role }
     }
 }
 
@@ -210,160 +178,171 @@ impl Mesh {
     }
 }
 
-/// A rectangular plate with a central circular hole.
-#[derive(Clone, Debug, PartialEq)]
-pub struct PlateWithHole {
-    pub params: PlateParams,
+/// The display mesh rebuilt from the feature tree, with one tag per face.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Geometry {
     pub mesh: Mesh,
+    /// Parallel to [`Mesh::faces`]: `face_tags[i]` produced `mesh.faces[i]`.
+    pub face_tags: Vec<FaceTag>,
 }
 
-impl Default for PlateWithHole {
-    fn default() -> Self {
-        Self::new(PlateParams::default())
-    }
-}
+impl Geometry {
+    /// Welds a CSG polygon soup into a renderable mesh and tags every face.
+    pub(crate) fn from_polygons(polygons: Vec<Polygon>) -> Self {
+        let mut vertices: Vec<Vec3> = Vec::new();
+        let mut welded: HashMap<(i64, i64, i64), usize> = HashMap::new();
+        let mut faces: Vec<Face> = Vec::new();
+        let mut face_tags: Vec<FaceTag> = Vec::new();
 
-impl PlateWithHole {
-    pub fn new(params: PlateParams) -> Self {
-        let params = params.sanitized();
-        let mesh = build_plate_mesh(&params);
-        Self { params, mesh }
-    }
-
-    /// Rebuilds the mesh from new parameters.
-    pub fn set_params(&mut self, params: PlateParams) {
-        *self = Self::new(params);
-    }
-
-    /// The overall size as `(width, height, thickness)`.
-    pub fn dimensions(&self) -> (f32, f32, f32) {
-        (self.params.width, self.params.height, self.params.thickness)
-    }
-
-    pub fn hole_diameter(&self) -> f32 {
-        self.params.hole_radius * 2.0
-    }
-}
-
-/// The distance from the centre to the rectangle boundary along `(cos, sin)`.
-fn rectangle_radius(half_width: f32, half_height: f32, cos: f32, sin: f32) -> f32 {
-    let by_x = if cos.abs() > 1e-6 {
-        half_width / cos.abs()
-    } else {
-        f32::INFINITY
-    };
-    let by_y = if sin.abs() > 1e-6 {
-        half_height / sin.abs()
-    } else {
-        f32::INFINITY
-    };
-    by_x.min(by_y)
-}
-
-/// Newell's method: a stable normal for a polygon that need not be planar.
-fn polygon_normal(points: &[Vec3]) -> Vec3 {
-    let mut normal = Vec3::ZERO;
-    for (index, current) in points.iter().enumerate() {
-        let next = points[(index + 1) % points.len()];
-        normal.x += (current.y - next.y) * (current.z + next.z);
-        normal.y += (current.z - next.z) * (current.x + next.x);
-        normal.z += (current.x - next.x) * (current.y + next.y);
-    }
-    normal.normalized()
-}
-
-fn build_plate_mesh(params: &PlateParams) -> Mesh {
-    let segments = params.radial_segments;
-    let rings = params.ring_segments;
-    let half_width = params.width * 0.5;
-    let half_height = params.height * 0.5;
-    let half_thickness = params.thickness * 0.5;
-
-    let mut vertices = Vec::with_capacity(2 * (rings + 1) * segments);
-    // Front (z = +t/2) first, then back (z = -t/2); each is a ring-major grid.
-    for z in [half_thickness, -half_thickness] {
-        for ring in 0..=rings {
-            let t = ring as f32 / rings as f32;
-            for segment in 0..segments {
-                let angle = std::f32::consts::TAU * segment as f32 / segments as f32;
-                let (sin, cos) = angle.sin_cos();
-                let outer = rectangle_radius(half_width, half_height, cos, sin);
-                let radius = params.hole_radius + t * (outer - params.hole_radius);
-                vertices.push(Vec3::new(radius * cos, radius * sin, z));
+        for polygon in polygons {
+            let mut indices: Vec<usize> = Vec::with_capacity(polygon.vertices.len());
+            for vertex in &polygon.vertices {
+                let vertex = vertex.to_vec3();
+                let key = (
+                    (vertex.x / WELD_DISTANCE).round() as i64,
+                    (vertex.y / WELD_DISTANCE).round() as i64,
+                    (vertex.z / WELD_DISTANCE).round() as i64,
+                );
+                let index = *welded.entry(key).or_insert_with(|| {
+                    vertices.push(vertex);
+                    vertices.len() - 1
+                });
+                if indices.last() != Some(&index) {
+                    indices.push(index);
+                }
             }
-        }
-    }
-
-    let ring_vertices = (rings + 1) * segments;
-    let front = |ring: usize, segment: usize| ring * segments + segment % segments;
-    let back = |ring: usize, segment: usize| ring_vertices + ring * segments + segment % segments;
-
-    let mut indices: Vec<Vec<usize>> = Vec::new();
-    for ring in 0..rings {
-        for segment in 0..segments {
-            // Front cap, counter-clockwise seen from +Z.
-            indices.push(vec![
-                front(ring, segment),
-                front(ring + 1, segment),
-                front(ring + 1, segment + 1),
-                front(ring, segment + 1),
-            ]);
-            // Back cap, reversed so its normal points to -Z.
-            indices.push(vec![
-                back(ring, segment),
-                back(ring, segment + 1),
-                back(ring + 1, segment + 1),
-                back(ring + 1, segment),
-            ]);
-        }
-    }
-    for segment in 0..segments {
-        // Hole wall.
-        indices.push(vec![
-            front(0, segment),
-            front(0, segment + 1),
-            back(0, segment + 1),
-            back(0, segment),
-        ]);
-        // Outer wall.
-        indices.push(vec![
-            front(rings, segment + 1),
-            front(rings, segment),
-            back(rings, segment),
-            back(rings, segment + 1),
-        ]);
-    }
-
-    let mut edge_set: BTreeSet<[usize; 2]> = BTreeSet::new();
-    for face in &indices {
-        for index in 0..face.len() {
-            let a = face[index];
-            let b = face[(index + 1) % face.len()];
-            edge_set.insert(if a < b { [a, b] } else { [b, a] });
-        }
-    }
-
-    let faces = indices
-        .into_iter()
-        .map(|indices| {
-            let points: Vec<Vec3> = indices.iter().map(|&index| vertices[index]).collect();
-            Face {
-                normal: polygon_normal(&points),
+            if indices.len() > 1 && indices.first() == indices.last() {
+                indices.pop();
+            }
+            if indices.len() < 3 {
+                continue;
+            }
+            let normal = polygon.plane.normal;
+            faces.push(Face {
                 indices,
-            }
-        })
-        .collect();
+                normal: Vec3::new(normal.x as f32, normal.y as f32, normal.z as f32),
+            });
+            face_tags.push(polygon.tag);
+        }
 
-    Mesh {
-        vertices,
-        faces,
-        edges: edge_set.into_iter().collect(),
+        let edges = visible_edges(&faces, &face_tags);
+        Self {
+            mesh: Mesh {
+                vertices,
+                faces,
+                edges,
+            },
+            face_tags,
+        }
     }
+
+    pub fn is_empty(&self) -> bool {
+        self.mesh.is_empty()
+    }
+
+    /// Overall size as `(x, y, z)`, zero for an empty geometry.
+    pub fn dimensions(&self) -> (f32, f32, f32) {
+        match self.mesh.bounds() {
+            Some((min, max)) => (max.x - min.x, max.y - min.y, max.z - min.z),
+            None => (0.0, 0.0, 0.0),
+        }
+    }
+
+    pub fn face_tag(&self, face: usize) -> Option<&FaceTag> {
+        self.face_tags.get(face)
+    }
+
+    /// Indices of the faces a feature produced.
+    pub fn faces_of(&self, feature: FeatureId) -> impl Iterator<Item = usize> + '_ {
+        self.face_tags
+            .iter()
+            .enumerate()
+            .filter(move |(_, tag)| tag.feature == feature)
+            .map(|(index, _)| index)
+    }
+
+    pub fn face_count_of(&self, feature: FeatureId) -> usize {
+        self.faces_of(feature).count()
+    }
+
+    /// Signed volume of the closed mesh; positive when the normals point
+    /// outwards, which is the invariant the feature tree maintains.
+    pub fn volume(&self) -> f32 {
+        let mut volume = 0.0f64;
+        for face in &self.mesh.faces {
+            let Some(&origin) = face.indices.first() else {
+                continue;
+            };
+            let origin = self.mesh.vertices[origin];
+            for pair in face.indices[1..].windows(2) {
+                let a = self.mesh.vertices[pair[0]];
+                let b = self.mesh.vertices[pair[1]];
+                volume += (origin.x as f64)
+                    * ((a.y as f64) * (b.z as f64) - (a.z as f64) * (b.y as f64))
+                    + (origin.y as f64)
+                        * ((a.z as f64) * (b.x as f64) - (a.x as f64) * (b.z as f64))
+                    + (origin.z as f64)
+                        * ((a.x as f64) * (b.y as f64) - (a.y as f64) * (b.x as f64));
+            }
+        }
+        (volume / 6.0) as f32
+    }
+}
+
+/// Edges worth drawing: boundaries, non-manifold edges and edges between faces
+/// that are neither coplanar nor produced by the same feature. Edges internal
+/// to the CSG splitting of one flat cap are hidden.
+fn visible_edges(faces: &[Face], face_tags: &[FaceTag]) -> Vec<[usize; 2]> {
+    let mut adjacency: BTreeMap<[usize; 2], Vec<usize>> = BTreeMap::new();
+    for (index, face) in faces.iter().enumerate() {
+        for edge in 0..face.indices.len() {
+            let a = face.indices[edge];
+            let b = face.indices[(edge + 1) % face.indices.len()];
+            if a == b {
+                continue;
+            }
+            adjacency
+                .entry(if a < b { [a, b] } else { [b, a] })
+                .or_default()
+                .push(index);
+        }
+    }
+    adjacency
+        .into_iter()
+        .filter(|(_, adjacent)| match adjacent.as_slice() {
+            [first, second] => {
+                !coplanar(&faces[*first], &faces[*second])
+                    || face_tags[*first] != face_tags[*second]
+            }
+            _ => true,
+        })
+        .map(|(edge, _)| edge)
+        .collect()
+}
+
+fn coplanar(a: &Face, b: &Face) -> bool {
+    a.normal.dot(b.normal) > 0.9999
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn quad_mesh() -> Mesh {
+        Mesh {
+            vertices: vec![
+                Vec3::new(-10.0, -5.0, 0.0),
+                Vec3::new(10.0, -5.0, 0.0),
+                Vec3::new(10.0, 5.0, 0.0),
+                Vec3::new(-10.0, 5.0, 0.0),
+            ],
+            faces: vec![Face {
+                indices: vec![0, 1, 2, 3],
+                normal: Vec3::new(0.0, 0.0, 1.0),
+            }],
+            edges: vec![[0, 1], [1, 2], [2, 3], [3, 0]],
+        }
+    }
 
     #[test]
     fn vec3_arithmetic_and_normalisation() {
@@ -377,91 +356,29 @@ mod tests {
     }
 
     #[test]
-    fn default_plate_has_the_expected_topology() {
-        let plate = PlateWithHole::default();
-        let params = &plate.params;
-        let segments = params.radial_segments;
-        let rings = params.ring_segments;
-
-        assert_eq!(plate.mesh.vertices.len(), 2 * (rings + 1) * segments);
-        assert_eq!(
-            plate.mesh.faces.len(),
-            2 * rings * segments + 2 * segments,
-            "front and back caps plus the hole and outer walls"
-        );
-        assert!(!plate.mesh.edges.is_empty());
-        assert!(plate.mesh.faces.iter().all(|face| face.indices.len() == 4));
-        for face in &plate.mesh.faces {
-            assert!(
-                face.indices
-                    .iter()
-                    .all(|&index| index < plate.mesh.vertices.len())
-            );
-            assert!((face.normal.length() - 1.0).abs() < 1e-4);
-        }
+    fn mesh_bounds_and_face_centers() {
+        let mesh = quad_mesh();
+        let (min, max) = mesh.bounds().unwrap();
+        assert_eq!(min, Vec3::new(-10.0, -5.0, 0.0));
+        assert_eq!(max, Vec3::new(10.0, 5.0, 0.0));
+        assert_eq!(mesh.face_center(0), Some(Vec3::ZERO));
+        assert_eq!(mesh.face_center(1), None);
+        assert!(Mesh::default().bounds().is_none());
+        assert!(Mesh::default().is_empty());
     }
 
     #[test]
-    fn plate_bounds_match_its_dimensions() {
-        let plate = PlateWithHole::new(PlateParams {
-            width: 120.0,
-            height: 80.0,
-            thickness: 6.0,
-            hole_radius: 10.0,
-            ..PlateParams::default()
-        });
-        let (min, max) = plate.mesh.bounds().expect("non-empty mesh");
-        assert!((min.x + 60.0).abs() < 1e-4);
-        assert!((max.x - 60.0).abs() < 1e-4);
-        assert!((min.y + 40.0).abs() < 1e-4);
-        assert!((max.y - 40.0).abs() < 1e-4);
-        assert!((min.z + 3.0).abs() < 1e-4);
-        assert!((max.z - 3.0).abs() < 1e-4);
-        assert_eq!(plate.dimensions(), (120.0, 80.0, 6.0));
-        assert_eq!(plate.hole_diameter(), 20.0);
-    }
-
-    #[test]
-    fn hole_ring_vertices_sit_on_the_hole_radius() {
-        let plate = PlateWithHole::default();
-        let segments = plate.params.radial_segments;
-        for &vertex in &plate.mesh.vertices[..segments] {
-            let radius = (vertex.x * vertex.x + vertex.y * vertex.y).sqrt();
-            assert!(
-                (radius - plate.params.hole_radius).abs() < 1e-3,
-                "vertex {vertex:?} is {radius} from the centre"
-            );
-        }
-    }
-
-    #[test]
-    fn parameters_are_sanitised() {
-        let plate = PlateWithHole::new(PlateParams {
-            width: -5.0,
-            height: 0.0,
-            thickness: f32::NAN,
-            hole_radius: 10_000.0,
-            radial_segments: 0,
-            ring_segments: 0,
-        });
-        assert_eq!(plate.params.width, 10.0);
-        assert_eq!(plate.params.height, 10.0);
-        assert_eq!(plate.params.thickness, 5.0);
-        assert!(plate.params.hole_radius <= 10.0 * 0.45);
-        assert_eq!(plate.params.radial_segments, 3);
-        assert_eq!(plate.params.ring_segments, 1);
-        assert!(plate.mesh.vertices.iter().all(|vertex| vertex.is_finite()));
-    }
-
-    #[test]
-    fn mesh_face_centers_are_inside_the_bounds() {
-        let plate = PlateWithHole::default();
-        let (min, max) = plate.mesh.bounds().unwrap();
-        for face in 0..plate.mesh.faces.len() {
-            let center = plate.mesh.face_center(face).unwrap();
-            assert!((min.x..=max.x).contains(&center.x));
-            assert!((min.y..=max.y).contains(&center.y));
-            assert!((min.z..=max.z).contains(&center.z));
-        }
+    fn dimensions_come_from_the_bounds() {
+        let geometry = Geometry {
+            mesh: quad_mesh(),
+            face_tags: vec![FaceTag::new(1, FaceRole::Cap)],
+        };
+        assert_eq!(geometry.dimensions(), (20.0, 10.0, 0.0));
+        assert_eq!(Geometry::default().dimensions(), (0.0, 0.0, 0.0));
+        assert_eq!(geometry.face_count_of(1), 1);
+        assert_eq!(geometry.face_count_of(2), 0);
+        assert_eq!(geometry.faces_of(1).collect::<Vec<_>>(), [0]);
+        assert_eq!(geometry.face_tag(0), Some(&FaceTag::new(1, FaceRole::Cap)));
+        assert_eq!(geometry.face_tag(1), None);
     }
 }

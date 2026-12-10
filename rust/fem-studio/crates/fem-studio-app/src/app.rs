@@ -134,9 +134,13 @@ impl StudioApp {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let document = read_document(&self.document);
                 ui.label(
-                    RichText::new(format!("{} faces", document.geometry.mesh.faces.len()))
-                        .monospace()
-                        .weak(),
+                    RichText::new(format!(
+                        "{} features · {} faces",
+                        document.model.len(),
+                        document.geometry.mesh.faces.len()
+                    ))
+                    .monospace()
+                    .weak(),
                 );
                 ui.separator();
                 ui.label(RichText::new(&document.project_name).strong());
@@ -243,7 +247,8 @@ impl eframe::App for StudioApp {
 /// Shared viewport background.
 pub(crate) const VIEWPORT_BG: Color32 = Color32::from_rgb(17, 19, 23);
 
-/// Writes a face selection into the document and publishes it.
+/// Writes a face selection into the document and publishes it. Selecting a
+/// face also selects the feature that produced it.
 pub(crate) fn select_face(app: &mut StudioApp, face: Option<usize>) {
     let selected = write_document(&app.document).select_face(face);
     app.notify(Event::SelectionChanged { face: selected });
@@ -329,14 +334,66 @@ mod tests {
         frame(&ctx, &mut app);
 
         // A change made through the shared handle is what Sheet and Render read.
-        write_document(&app.document).set_plate_params(fem_studio_core::PlateParams {
-            width: 150.0,
-            ..fem_studio_core::PlateParams::default()
+        let sketch = read_document(&app.document).model.features()[0].id;
+        write_document(&app.document).edit_model(|model| {
+            if let Some(feature) = model.feature_mut(sketch) {
+                feature.set_parameters(fem_studio_core::Parameters::rectangle(150.0, 100.0));
+            }
         });
         for workspace in [Workspace::Sheet, Workspace::Render, Workspace::Simulation] {
             app.workspace = workspace;
             frame(&ctx, &mut app);
         }
-        assert_eq!(read_document(&app.document).geometry.params.width, 150.0);
+        let document = read_document(&app.document);
+        assert!((document.geometry.dimensions().0 - 150.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn selecting_a_face_selects_its_feature() {
+        let ctx = egui::Context::default();
+        let mut app = StudioApp::new_with_context(&ctx);
+        app.workspace = Workspace::Model3d;
+        frame(&ctx, &mut app);
+
+        let (face, feature) = {
+            let document = read_document(&app.document);
+            (
+                3,
+                document
+                    .geometry
+                    .face_tag(3)
+                    .expect("face 3 exists")
+                    .feature,
+            )
+        };
+        select_face(&mut app, Some(face));
+        {
+            let document = read_document(&app.document);
+            assert_eq!(document.selected_face, Some(face));
+            assert_eq!(document.selected_feature, Some(feature));
+        }
+
+        select_face(&mut app, None);
+        assert_eq!(read_document(&app.document).selected_feature, Some(feature));
+    }
+
+    #[test]
+    fn undo_restores_the_geometry_the_workspaces_share() {
+        let ctx = egui::Context::default();
+        let app = StudioApp::new_with_context(&ctx);
+        let original = read_document(&app.document).geometry.dimensions();
+
+        let sketch = read_document(&app.document).model.features()[0].id;
+        write_document(&app.document).edit_model(|model| {
+            if let Some(feature) = model.feature_mut(sketch) {
+                feature.set_parameters(fem_studio_core::Parameters::rectangle(150.0, 100.0));
+            }
+        });
+        assert!((read_document(&app.document).geometry.dimensions().0 - 150.0).abs() < 1e-3);
+
+        assert!(write_document(&app.document).undo());
+        let restored = read_document(&app.document).geometry.dimensions();
+        assert!((restored.0 - original.0).abs() < 1e-3);
+        assert!((restored.1 - original.1).abs() < 1e-3);
     }
 }
