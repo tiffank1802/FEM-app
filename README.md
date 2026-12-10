@@ -66,6 +66,7 @@ Work briefs are in `docs/tasks/`.
 ## Documentation
 
 - [Development guide](docs/development.md)
+- [Sidecar daemon on macOS](docs/sidecar-daemon.md)
 - [Project status](docs/project-status.md)
 - [ANSYS module coverage study](docs/ansys-coverage.md)
 - [UX and API roadmap](docs/ux-api-roadmap.md)
