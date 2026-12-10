@@ -195,6 +195,30 @@ tree, schematic cards, details fields and log lines all come from it.
 `tests/test_project.cc` covers the API, validation and JSON round-trips (label
 `contracts`). The document format and the UI mapping are in `docs/ansys-ui.md`.
 
+## Details panel editors
+
+The right-hand panel edits the active study as well as showing it:
+
+- **Geometry / Mesh** step: mesh file `LineEdit` and **Set mesh file**; the
+  path is persisted on the study (`study.mesh_path`).
+- **Materials** step: material group and properties `LineEdit`s with
+  **Apply material** and **Remove material**.
+- **Boundary conditions** step: boundary name and condition `LineEdit`s with
+  **Apply boundary** and **Remove boundary**. No boundary name is hard-coded:
+  the editor is prefilled from the study's own map.
+- **Solver** step: degree and tolerance `LineEdit`s with
+  **Apply solver parameters**.
+
+The callbacks mutate the active study through `fem/project/study_edit.h`
+(`src/project/study_edit.cc`, library `fem_study_edit`) and then rebuild the
+tree and the details fields from the project, so every edit is visible
+immediately. `set_material()` validates the `domain` solver material through
+`MaterialCard`: values with a unit are converted, bare numbers are only
+range-checked (the solver vocabulary fixes the unit) and physical constraints
+such as a positive Young's modulus or a Poisson ratio in (-1, 0.5) are
+enforced. Every helper rejects an unknown study id and an empty name or value.
+`tests/test_study_edit.cc` covers the helpers (label `contracts`).
+
 ## Toolbar actions
 
 - **New study** adds a study for the module selected in the toolbox and selects

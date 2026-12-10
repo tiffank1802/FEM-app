@@ -28,10 +28,25 @@ export component DetailsPanel inherits Rectangle {
     in property <[string]> result-outputs;
     in property <string> result-error: "";
 
+    // Editable study payload, shown per workflow step. The C++ side prefills
+    // them from the study when a node is selected and rewrites them after an
+    // edit, so the panel always mirrors the project model.
+    in-out property <string> material-group: "";
+    in-out property <string> material-properties: "";
+    in-out property <string> boundary-name: "";
+    in-out property <string> boundary-condition: "";
+    in-out property <string> solver-degree: "";
+    in-out property <string> solver-tolerance: "";
+
     callback load-results();
     callback submit-study();
     callback mesh-path-set(string);
     callback remove-study(string);
+    callback apply-material(string, string);
+    callback remove-material(string);
+    callback apply-boundary-condition(string, string);
+    callback remove-boundary-condition(string);
+    callback apply-solver-parameters(string, string);
 
     width: 320px;
     background: Theme.panel;
@@ -74,6 +89,135 @@ export component DetailsPanel inherits Rectangle {
                         color: Theme.text;
                         font-size: 12px;
                         wrap: word-wrap;
+                    }
+                }
+
+                if kind == "mesh" || kind == "geometry": VerticalLayout {
+                    spacing: 6px;
+
+                    Text {
+                        text: "Mesh file";
+                        color: Theme.text-muted;
+                        font-size: 10px;
+                    }
+                    LineEdit {
+                        text <=> mesh-path;
+                    }
+                    Button {
+                        text: "Set mesh file";
+                        enabled: !busy;
+                        clicked => {
+                            mesh-path-set(mesh-path);
+                        }
+                    }
+                }
+
+                if kind == "materials": VerticalLayout {
+                    spacing: 6px;
+
+                    Text {
+                        text: "Material group";
+                        color: Theme.text-muted;
+                        font-size: 10px;
+                    }
+                    LineEdit {
+                        text <=> material-group;
+                        placeholder-text: "domain";
+                    }
+                    Text {
+                        text: "Properties";
+                        color: Theme.text-muted;
+                        font-size: 10px;
+                    }
+                    LineEdit {
+                        text <=> material-properties;
+                        placeholder-text: "E=210000;nu=0.3";
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Button {
+                            text: "Apply material";
+                            enabled: !busy;
+                            clicked => {
+                                apply-material(material-group, material-properties);
+                            }
+                        }
+                        Button {
+                            text: "Remove material";
+                            enabled: !busy;
+                            clicked => {
+                                remove-material(material-group);
+                            }
+                        }
+                    }
+                }
+
+                if kind == "boundary_conditions": VerticalLayout {
+                    spacing: 6px;
+
+                    Text {
+                        text: "Boundary name";
+                        color: Theme.text-muted;
+                        font-size: 10px;
+                    }
+                    LineEdit {
+                        text <=> boundary-name;
+                    }
+                    Text {
+                        text: "Condition";
+                        color: Theme.text-muted;
+                        font-size: 10px;
+                    }
+                    LineEdit {
+                        text <=> boundary-condition;
+                        placeholder-text: "fixed";
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Button {
+                            text: "Apply boundary";
+                            enabled: !busy;
+                            clicked => {
+                                apply-boundary-condition(boundary-name, boundary-condition);
+                            }
+                        }
+                        Button {
+                            text: "Remove boundary";
+                            enabled: !busy;
+                            clicked => {
+                                remove-boundary-condition(boundary-name);
+                            }
+                        }
+                    }
+                }
+
+                if kind == "solver": VerticalLayout {
+                    spacing: 6px;
+
+                    Text {
+                        text: "Degree";
+                        color: Theme.text-muted;
+                        font-size: 10px;
+                    }
+                    LineEdit {
+                        text <=> solver-degree;
+                        placeholder-text: "1";
+                    }
+                    Text {
+                        text: "Tolerance";
+                        color: Theme.text-muted;
+                        font-size: 10px;
+                    }
+                    LineEdit {
+                        text <=> solver-tolerance;
+                        placeholder-text: "1e-10";
+                    }
+                    Button {
+                        text: "Apply solver parameters";
+                        enabled: !busy;
+                        clicked => {
+                            apply-solver-parameters(solver-degree, solver-tolerance);
+                        }
                     }
                 }
 

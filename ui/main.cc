@@ -5,6 +5,7 @@
 #include <fem/io/msh_meta.h>
 #include <fem/modules/module_catalog.h>
 #include <fem/project/project.h>
+#include <fem/project/study_edit.h>
 #include <fem/results/result_summary.h>
 
 #include <slint.h>
@@ -153,8 +154,32 @@ struct Details {
   std::string kind = "project";
   std::string study_id;
   std::string mesh_path;
+  // Editable fields of the details panel, prefilled from the study payload.
+  std::string material_group;
+  std::string material_properties;
+  std::string boundary_name;
+  std::string boundary_condition;
+  std::string solver_degree;
+  std::string solver_tolerance;
   std::vector<DetailField> fields;
 };
+
+/// Prefills an editor with the first entry of a study map, so Apply/Remove
+/// work on an existing entry without retyping it.
+void prefill_first(std::string &key, std::string &value,
+                   const std::map<std::string, std::string> &entries) {
+  if (entries.empty()) {
+    return;
+  }
+  key = entries.begin()->first;
+  value = entries.begin()->second;
+}
+
+std::string map_value(const std::map<std::string, std::string> &entries,
+                      const char *key) {
+  const auto it = entries.find(key);
+  return it == entries.end() ? std::string{} : it->second;
+}
 
 Details details_for(const fem::Project &project, const std::string &node) {
   Details details;
@@ -216,10 +241,16 @@ Details details_for(const fem::Project &project, const std::string &node) {
     details.fields.push_back(field("Mesh file", mesh_file));
   } else if (details.kind == "materials") {
     append_map(details.fields, entry->study.materials, "Materials");
+    prefill_first(details.material_group, details.material_properties,
+                  entry->study.materials);
   } else if (details.kind == "boundary_conditions") {
     append_map(details.fields, entry->study.boundary_conditions, "Boundary conditions");
+    prefill_first(details.boundary_name, details.boundary_condition,
+                  entry->study.boundary_conditions);
   } else if (details.kind == "solver") {
     append_map(details.fields, entry->study.solver_parameters, "Solver parameters");
+    details.solver_degree = map_value(entry->study.solver_parameters, "degree");
+    details.solver_tolerance = map_value(entry->study.solver_parameters, "tolerance");
   } else if (details.kind == "results") {
     details.fields.push_back(field("Mesh file", mesh_file));
   } else {
@@ -250,6 +281,14 @@ void refresh_details(MainWindow &window, const fem::Project &project,
   window.set_details_kind(slint::SharedString(details.kind));
   window.set_details_study_id(slint::SharedString(details.study_id));
   window.set_details_mesh_path(slint::SharedString(details.mesh_path));
+  window.set_details_material_group(slint::SharedString(details.material_group));
+  window.set_details_material_properties(
+      slint::SharedString(details.material_properties));
+  window.set_details_boundary_name(slint::SharedString(details.boundary_name));
+  window.set_details_boundary_condition(
+      slint::SharedString(details.boundary_condition));
+  window.set_details_solver_degree(slint::SharedString(details.solver_degree));
+  window.set_details_solver_tolerance(slint::SharedString(details.solver_tolerance));
   window.set_details_fields(
       std::make_shared<slint::VectorModel<DetailField>>(details.fields));
 }
@@ -352,8 +391,9 @@ EMSCRIPTEN_KEEPALIVE void fem_test_submit_study() {
 }
 
 /// Gives the active study the material and solver parameters a study loaded
-/// from a project file would have. The window has no editor for them, so the
-/// test seeds them directly instead of through a widget callback.
+/// from a project file would have. The browser test cannot type into the
+/// details panel editors, so it seeds them directly instead of through a
+/// widget callback.
 EMSCRIPTEN_KEEPALIVE void fem_test_seed_study() {
   if (g_web_test_hooks != nullptr) {
     g_web_test_hooks->seed_study();
@@ -518,16 +558,157 @@ int main(int argc, char **argv) {
   });
 
   window->on_mesh_path_set([&](const slint::SharedString &path) {
-    fem::StudyEntry *entry = project.find_study(project.active_study());
-    if (entry == nullptr) {
-      return;
+    try {
+      const fem::StudyEntry &entry =
+          fem::set_mesh_path(project, project.active_study(), std::string(path));
+      append_log(log_lines, "action", "Mesh file set: " + entry.study.mesh_path);
+      window->set_status(slint::SharedString("Mesh file set"));
+    } catch (const std::exception &error) {
+      append_log(log_lines, "error",
+                 std::string("Cannot set mesh file: ") + error.what());
+      window->set_status(slint::SharedString("Cannot set mesh file"));
     }
-    entry->study.mesh_path = std::string(path);
-    append_log(log_lines, "action", "Mesh file set: " + entry->study.mesh_path);
     refresh_details(*window, project, selected_node);
     refresh_log(*window, log_lines);
-    window->set_status(slint::SharedString("Mesh file set"));
   });
+
+  // Study payload editors: every callback mutates the active study through
+  // the helpers in fem/project/study_edit.h, then rebuilds the details panel
+  // (and the tree, which carries the study counts) from the project model.
+  window->on_apply_material([&](const slint::SharedString &group,
+                                const slint::SharedString &properties) {
+    if (window->get_busy()) {
+      return;
+    }
+    const std::string group_text(group);
+    const std::string properties_text(properties);
+    try {
+      const fem::StudyEntry &entry = fem::set_material(
+          project, project.active_study(), group_text, properties_text);
+      append_log(log_lines, "action",
+                 "Material '" + group_text + "' set on " + entry.name);
+      window->set_status(slint::SharedString("Material set"));
+    } catch (const std::exception &error) {
+      append_log(log_lines, "error",
+                 std::string("Cannot set material: ") + error.what());
+      window->set_status(slint::SharedString("Cannot set material"));
+    }
+    refresh_project(*window, project);
+    refresh_details(*window, project, selected_node);
+    // Keep what the user typed in the editor, even after a rejected value.
+    window->set_details_material_group(slint::SharedString(group_text));
+    window->set_details_material_properties(slint::SharedString(properties_text));
+    refresh_log(*window, log_lines);
+  });
+
+  window->on_remove_material([&](const slint::SharedString &group) {
+    if (window->get_busy()) {
+      return;
+    }
+    const std::string group_text(group);
+    try {
+      if (fem::remove_material(project, project.active_study(), group_text)) {
+        append_log(log_lines, "action", "Material '" + group_text + "' removed");
+        window->set_status(slint::SharedString("Material removed"));
+      } else {
+        append_log(log_lines, "warn", "No material group '" + group_text + "'");
+        window->set_status(slint::SharedString("No such material group"));
+      }
+    } catch (const std::exception &error) {
+      append_log(log_lines, "error",
+                 std::string("Cannot remove material: ") + error.what());
+      window->set_status(slint::SharedString("Cannot remove material"));
+    }
+    refresh_project(*window, project);
+    refresh_details(*window, project, selected_node);
+    refresh_log(*window, log_lines);
+  });
+
+  window->on_apply_boundary_condition(
+      [&](const slint::SharedString &name, const slint::SharedString &condition) {
+        if (window->get_busy()) {
+          return;
+        }
+        const std::string name_text(name);
+        const std::string condition_text(condition);
+        try {
+          const fem::StudyEntry &entry = fem::set_boundary_condition(
+              project, project.active_study(), name_text, condition_text);
+          append_log(log_lines, "action",
+                     "Boundary condition '" + name_text + "' set on " + entry.name);
+          window->set_status(slint::SharedString("Boundary condition set"));
+        } catch (const std::exception &error) {
+          append_log(log_lines, "error",
+                     std::string("Cannot set boundary condition: ") + error.what());
+          window->set_status(slint::SharedString("Cannot set boundary condition"));
+        }
+        refresh_project(*window, project);
+        refresh_details(*window, project, selected_node);
+        window->set_details_boundary_name(slint::SharedString(name_text));
+        window->set_details_boundary_condition(slint::SharedString(condition_text));
+        refresh_log(*window, log_lines);
+      });
+
+  window->on_remove_boundary_condition([&](const slint::SharedString &name) {
+    if (window->get_busy()) {
+      return;
+    }
+    const std::string name_text(name);
+    try {
+      if (fem::remove_boundary_condition(project, project.active_study(), name_text)) {
+        append_log(log_lines, "action",
+                   "Boundary condition '" + name_text + "' removed");
+        window->set_status(slint::SharedString("Boundary condition removed"));
+      } else {
+        append_log(log_lines, "warn",
+                   "No boundary condition '" + name_text + "'");
+        window->set_status(slint::SharedString("No such boundary condition"));
+      }
+    } catch (const std::exception &error) {
+      append_log(log_lines, "error",
+                 std::string("Cannot remove boundary condition: ") + error.what());
+      window->set_status(slint::SharedString("Cannot remove boundary condition"));
+    }
+    refresh_project(*window, project);
+    refresh_details(*window, project, selected_node);
+    refresh_log(*window, log_lines);
+  });
+
+  window->on_apply_solver_parameters(
+      [&](const slint::SharedString &degree, const slint::SharedString &tolerance) {
+        if (window->get_busy()) {
+          return;
+        }
+        const std::string degree_text(degree);
+        const std::string tolerance_text(tolerance);
+        try {
+          int applied = 0;
+          if (!degree_text.empty()) {
+            fem::set_solver_parameter(project, project.active_study(), "degree",
+                                      degree_text);
+            ++applied;
+          }
+          if (!tolerance_text.empty()) {
+            fem::set_solver_parameter(project, project.active_study(), "tolerance",
+                                      tolerance_text);
+            ++applied;
+          }
+          if (applied == 0) {
+            append_log(log_lines, "warn", "Solver parameters: nothing to apply");
+            window->set_status(slint::SharedString("Nothing to apply"));
+          } else {
+            append_log(log_lines, "action", "Solver parameters set");
+            window->set_status(slint::SharedString("Solver parameters set"));
+          }
+        } catch (const std::exception &error) {
+          append_log(log_lines, "error",
+                     std::string("Cannot set solver parameters: ") + error.what());
+          window->set_status(slint::SharedString("Cannot set solver parameters"));
+        }
+        refresh_project(*window, project);
+        refresh_details(*window, project, selected_node);
+        refresh_log(*window, log_lines);
+      });
 
   // Submit study posts the active study to the sidecar and mirrors its
   // progress into the Results panel.
@@ -548,9 +729,9 @@ int main(int argc, char **argv) {
       return;
     }
 
-    // Seed defaults the first time a study is submitted. The window has no
-    // editor for materials or boundary conditions yet, so an empty study
-    // would otherwise be rejected by the solver.
+    // Seed defaults for values the study still lacks, so a study that was
+    // never edited can still be submitted. Values set from the details panel
+    // are never overwritten.
     if (entry->study.materials.empty()) {
       entry->study.materials["domain"] =
           entry->module == fem::ModuleId::thermal ? "thermal_conductivity=1"
