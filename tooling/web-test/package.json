@@ -1,0 +1,8 @@
+{
+  "name": "fem-web-ui-test",
+  "private": true,
+  "description": "Headless browser test tooling for the Slint WebAssembly UI",
+  "devDependencies": {
+    "playwright": "1.63.0"
+  }
+}
