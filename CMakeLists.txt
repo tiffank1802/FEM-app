@@ -502,6 +502,18 @@ if(FEM_WITH_DEALII)
         PROPERTIES LABELS "thermal" TIMEOUT 600
       )
 
+      # Additive manufacturing: moving Gaussian laser source on a substrate,
+      # verified against the Rosenthal quasi-steady solution and the
+      # melt-pool monotonicity in power and speed.
+      # See tests/test_additive_manufacturing.cc.
+      add_executable(test_additive_manufacturing tests/test_additive_manufacturing.cc)
+      target_link_libraries(test_additive_manufacturing fem_solvers)
+      deal_ii_setup_target(test_additive_manufacturing)
+      add_test(NAME solvers.additive_manufacturing COMMAND test_additive_manufacturing)
+      set_tests_properties(solvers.additive_manufacturing
+        PROPERTIES LABELS "additive" TIMEOUT 900
+      )
+
       add_executable(test_acoustics tests/test_acoustics.cc)
       target_link_libraries(test_acoustics fem_solvers)
       deal_ii_setup_target(test_acoustics)
