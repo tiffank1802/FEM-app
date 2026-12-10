@@ -18,6 +18,7 @@ deal_ii_setup_target(fem_dem)
 
 add_library(fem_solvers
   solvers/acoustics.cc
+  solvers/combustion.cc
   solvers/contact.cc
   solvers/conjugate_heat_transfer.cc
   solvers/finite_strain.cc
