@@ -1,9 +1,9 @@
 {
   "entry": "refresh-results",
-  "description": "Reloads the results view; the sidecar owns the output files.",
+  "description": "With no result file in the granted folder, the Results panel shows its empty state.",
   "design": "box.sc",
   "params": {},
   "expect": {
-    "reply": {"result": {"status": "refreshed", "results": 0}}
+    "reply": {"result": {"status": "missing", "result": "static-structural.result.json", "outputs": 0}}
   }
 }

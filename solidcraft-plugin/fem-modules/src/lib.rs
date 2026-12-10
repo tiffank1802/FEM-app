@@ -20,6 +20,7 @@ extern crate alloc;
 
 mod host;
 mod json;
+mod result;
 mod study;
 mod ui;
 
@@ -217,6 +218,48 @@ fn sanitise(name: &str) -> Result<String, PluginError> {
     }
 }
 
+/// A path safe as a relative file name inside the granted folder: plain
+/// components only, no root, `..`, empty part or hidden name (the host refuses
+/// those too, this names the field before the call).
+fn relative_path(path: &str) -> Result<String, PluginError> {
+    let valid = !path.is_empty()
+        && path.len() <= 128
+        && path.split('/').all(|part| {
+            !part.is_empty()
+                && part != "."
+                && part != ".."
+                && !part.starts_with('.')
+                && part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+        });
+    if valid {
+        Ok(String::from(path))
+    } else {
+        Err(PluginError::invalid_input(
+            "result_path",
+            "The result file must be a relative path inside the granted folder, at most 128 characters: letters, digits, '-', '_' and '.', with '/' between folders and no hidden names.",
+        ))
+    }
+}
+
+/// The result file `refresh-results` reads: the `result_path` input, or
+/// `<study>.result.json` for the `study_name` input (default
+/// `static-structural`). A field change arrives as a panel event, so its value
+/// counts too: editing the Results form's file field refreshes that file.
+fn result_path_param(params: &json::Json) -> Result<String, PluginError> {
+    let event = panel_event(params);
+    if let Some(path) = string_param(params, "result_path")?
+        .or_else(|| event.and_then(|event| event_value_for(event, "/results/result_path")))
+    {
+        return relative_path(&path);
+    }
+    let study_name = string_param(params, "study_name")?
+        .or_else(|| event.and_then(|event| event_value_for(event, "/study/study_name")))
+        .unwrap_or_else(|| String::from("static-structural"));
+    relative_path(&format!("{}.result.json", sanitise(&study_name)?))
+}
+
 /// Parse `name=value; other=value` text into the study's opaque string map.
 fn parse_pairs(text: &str, field: &str) -> Result<BTreeMap<String, String>, PluginError> {
     let mut entries = BTreeMap::new();
@@ -252,7 +295,7 @@ fn run(entry: &str, params_text: &str) -> Result<String, PluginError> {
     match entry {
         WORKSPACE_ENTER => return ui::workspace_enter(&workspace_param(&params)?),
         WORKSPACE_EXIT => return ui::workspace_exit(&workspace_param(&params)?),
-        REFRESH_RESULTS => return ui::refresh_results(),
+        REFRESH_RESULTS => return ui::refresh_results(&result_path_param(&params)?),
         _ => {}
     }
 
