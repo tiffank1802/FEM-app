@@ -18,6 +18,7 @@
 #include <deal.II/fe/fe_values.h>
 #include <deal.II/fe/mapping_q.h>
 #include <deal.II/grid/cell_data.h>
+#include <deal.II/grid/reference_cell.h>
 #include <deal.II/grid/tria.h>
 #include <deal.II/lac/affine_constraints.h>
 #include <deal.II/lac/dynamic_sparsity_pattern.h>
@@ -1442,14 +1443,20 @@ template <int dim> void FluidStructureInteraction<dim>::solve() {
 
       solid.solve(solid_rhs);
 
-      // Solid interface displacement.
+      // Solid interface displacement. `v` is a face-local vertex index, so it
+      // must be mapped to the cell vertex before reading the vertex DoF.
       DisplacementField<dim> solid_displacement_field;
       for (const auto &[cell, face] : solid_faces) {
+        const dealii::ReferenceCell reference_cell = cell->reference_cell();
+        const dealii::types::geometric_orientation orientation =
+            cell->combined_face_orientation(face);
         for (unsigned int v = 0; v < cell->face(face)->n_vertices(); ++v) {
+          const unsigned int cell_vertex =
+              reference_cell.face_to_cell_vertices(face, v, orientation);
           dealii::Tensor<1, dim> value;
           for (unsigned int component = 0; component < dim; ++component) {
             value[component] =
-                solid.solution[cell->vertex_dof_index(v, component)];
+                solid.solution[cell->vertex_dof_index(cell_vertex, component)];
           }
           solid_displacement_field.emplace(point_key(cell->face(face)->vertex(v)), value);
         }

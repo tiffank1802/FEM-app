@@ -20,6 +20,7 @@
 #include <deal.II/fe/fe_values.h>
 #include <deal.II/fe/mapping_q.h>
 #include <deal.II/grid/grid_tools.h>
+#include <deal.II/grid/reference_cell.h>
 #include <deal.II/grid/tria_description.h>
 #include <deal.II/lac/affine_constraints.h>
 #include <deal.II/lac/dynamic_sparsity_pattern.h>
@@ -1837,11 +1838,9 @@ template <int dim> void ParallelFSI<dim>::solve() {
       solid.solve(solid_rhs);
 
       // ---- Solid interface displacement, reduced over ranks ------------
-      // The sampling mirrors the serial backend: for each interface face the
-      // first face-local vertices are read as cell-local vertex indices and
-      // stored under the interface vertex coordinates. This keeps the coupled
-      // quantities (and the pinned regression value of tests/test_fsi.cc)
-      // comparable between the serial and the parallel backend.
+      // For each interface face the face-local vertex index is mapped to the
+      // corresponding cell vertex before the vertex DoF is read, exactly like
+      // the serial backend.
       std::vector<double> value_sum(interface_size * dim, 0.0);
       std::vector<unsigned int> value_count(interface_size, 0);
       for (const auto &cell : solid.dof_handler.active_cell_iterators()) {
@@ -1852,12 +1851,17 @@ template <int dim> void ParallelFSI<dim>::solve() {
           if (!cell->face(face)->at_boundary() || cell->face(face)->boundary_id() != interface_id) {
             continue;
           }
+          const dealii::ReferenceCell reference_cell = cell->reference_cell();
+          const dealii::types::geometric_orientation orientation =
+              cell->combined_face_orientation(face);
           for (unsigned int v = 0; v < cell->face(face)->n_vertices(); ++v) {
+            const unsigned int cell_vertex =
+                reference_cell.face_to_cell_vertices(face, v, orientation);
             const unsigned int index = find_interface_vertex<dim>(
                 interface_vertices, point_key(cell->face(face)->vertex(v)));
             for (unsigned int component = 0; component < dim; ++component) {
               value_sum[index * dim + component] +=
-                  solid.solution_relevant[cell->vertex_dof_index(v, component)];
+                  solid.solution_relevant[cell->vertex_dof_index(cell_vertex, component)];
             }
             ++value_count[index];
           }
