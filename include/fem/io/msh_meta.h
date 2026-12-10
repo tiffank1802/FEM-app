@@ -3,6 +3,7 @@
 #include <fem/contracts/mesh_meta.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <fstream>
 #include <iomanip>
 #include <map>
@@ -51,7 +52,11 @@ inline unsigned int msh_element_dim(unsigned int type) {
 /// dimension. Physical groups on those elements become material ids; groups
 /// on lower-dimensional elements become boundary ids. Names come from the
 /// `$PhysicalNames` section when present.
-inline MeshMeta read_msh_meta(const std::string &mesh_path, const std::string &unit = "mm") {
+///
+/// When @p element_count is not null it receives the number of elements listed
+/// in the `$Elements` section (boundary elements included).
+inline MeshMeta read_msh_meta(const std::string &mesh_path, const std::string &unit = "mm",
+                              std::size_t *element_count = nullptr) {
   std::ifstream input(mesh_path);
   if (!input) {
     throw std::runtime_error("cannot open mesh file: " + mesh_path);
@@ -64,6 +69,7 @@ inline MeshMeta read_msh_meta(const std::string &mesh_path, const std::string &u
   std::map<std::pair<unsigned int, unsigned int>, std::string> physical_names;
   std::map<unsigned int, std::set<unsigned int>> tags_by_dim;
   unsigned int mesh_dim = 0;
+  std::size_t elements = 0;
 
   std::string line;
   while (std::getline(input, line)) {
@@ -86,6 +92,7 @@ inline MeshMeta read_msh_meta(const std::string &mesh_path, const std::string &u
       std::getline(input, line);
       for (unsigned int i = 0; i < count; ++i) {
         std::getline(input, line);
+        ++elements;
         std::istringstream stream(line);
         unsigned int id = 0;
         unsigned int type = 0;
@@ -119,6 +126,10 @@ inline MeshMeta read_msh_meta(const std::string &mesh_path, const std::string &u
         meta.boundary_names[tag] = name_for(dim, tag, "boundary");
       }
     }
+  }
+
+  if (element_count != nullptr) {
+    *element_count = elements;
   }
 
   return meta;

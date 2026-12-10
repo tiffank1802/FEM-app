@@ -5,6 +5,8 @@
 #include <string>
 #include <vector>
 
+namespace fem {
+
 /// Summary of a `<study>.result.json` document written by the fem_sidecar.
 ///
 /// The sidecar records one outcome per study: the study file it processed, the
@@ -29,3 +31,5 @@ ResultSummary result_summary_from_json(std::istream &input);
 
 /// Read a result summary from a file. The file path is included in errors.
 ResultSummary result_summary_from_file(const std::string &path);
+
+} // namespace fem
