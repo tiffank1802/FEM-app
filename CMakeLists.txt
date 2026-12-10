@@ -78,6 +78,12 @@ target_link_libraries(fem_fdtd PUBLIC fem_contracts)
 add_library(fem_optics src/optics/ray_tracer.cc)
 target_link_libraries(fem_optics PUBLIC fem_contracts)
 
+# System simulation: block-diagram engine with state-space assembly and
+# explicit/implicit time integration (the Twin Builder analogue of the ANSYS
+# portfolio). Pure C++, so it builds without deal.II.
+add_library(fem_systems src/systems/block_diagram.cc)
+target_link_libraries(fem_systems PUBLIC fem_contracts)
+
 include(CTest)
 
 if(BUILD_TESTING)
@@ -212,6 +218,11 @@ if(BUILD_TESTING)
   target_link_libraries(test_ray_optics PRIVATE fem_optics)
   add_test(NAME contracts.ray_optics COMMAND test_ray_optics)
   set_tests_properties(contracts.ray_optics PROPERTIES LABELS "contracts")
+
+  add_executable(test_block_diagram tests/test_block_diagram.cc)
+  target_link_libraries(test_block_diagram PRIVATE fem_systems)
+  add_test(NAME systems.block_diagram COMMAND test_block_diagram)
+  set_tests_properties(systems.block_diagram PROPERTIES LABELS "contracts")
 endif()
 
 if(FEM_WITH_DEALII)
