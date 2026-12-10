@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Template for the FEM sidecar LaunchAgent (dev.fem.sidecar).
+
+  scripts/install-sidecar-daemon.sh substitutes the @PLACEHOLDER@ values and
+  writes ~/Library/LaunchAgents/dev.fem.sidecar.plist. Do not edit the
+  installed copy: change the configuration and re-run the installer.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>@LABEL@</string>
+
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/bash</string>
+		<string>@SCRIPT@</string>
+		<string>supervise</string>
+	</array>
+
+	<!-- Start at login and restart the supervisor after a crash. The
+	     supervisor exits 0 once the stop marker exists, so
+	     `sidecar-daemon.sh stop` also stops the launchd job. -->
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>15</integer>
+	<key>ProcessType</key>
+	<string>Background</string>
+
+	<key>StandardOutPath</key>
+	<string>@LOG_FILE@</string>
+	<key>StandardErrorPath</key>
+	<string>@LOG_FILE@</string>
+
+	<!-- launchd does not inherit the login shell environment: bake in
+	     everything the daemon needs (docker is found through PATH). -->
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>HOME</key>
+		<string>@HOME@</string>
+		<key>PATH</key>
+		<string>@PATH@</string>
+		<key>FEM_REPO</key>
+		<string>@REPO@</string>
+		<key>FEM_STUDIES_DIR</key>
+		<string>@STUDIES_DIR@</string>
+		<key>FEM_DEALII_IMAGE</key>
+		<string>@IMAGE@</string>
+		<key>FEM_POLL_MS</key>
+		<string>@POLL_MS@</string>
+		<key>FEM_DOCKER_CONTEXT</key>
+		<string>@DOCKER_CONTEXT@</string>
+		<key>FEM_SIDECAR_CONTAINER</key>
+		<string>@CONTAINER@</string>
+		<key>FEM_SIDECAR_BINARY</key>
+		<string>@BINARY@</string>
+	</dict>
+</dict>
+</plist>
