@@ -89,7 +89,7 @@ The study document is the workbench's `fem::Study` schema
   "mesh_path": "static-structural.msh",
   "materials": {"steel": "E=210 GPa; nu=0.3; rho=7850 kg/m3"},
   "boundary_conditions": {"fixed": "all"},
-  "solver_parameters": {"backend": "dealii", "linear_solver": "direct", "tolerance": "1e-8"}
+  "solver_parameters": {"backend": "dealii-elasticity", "linear_solver": "direct", "tolerance": "1e-8"}
 }
 ```
 
@@ -103,6 +103,8 @@ The study document is the workbench's `fem::Study` schema
   maps keyed by user-facing names, so the same document can be handed to
   backends with different vocabularies. The plugin fills them from its dialog
   fields (`name=value; name=value`) and per-module defaults.
+- `solver_parameters["backend"]` selects a solver backend by id (see
+  [Solver backends](#solver-backends)); without it the module default runs.
 
 The C++ reader is the authority: a study written by the plugin must pass
 `fem::study_from_json` unchanged, including its rejection of unknown fields and
@@ -122,7 +124,8 @@ The solver is a native program, not a plugin:
   the user's file access. Nothing in the SolidCraft plugin runtime can launch it.
 - It watches the granted folder for `*.study.json` files (a file watcher or a
   polling loop), reads the STEP beside them, meshes with Gmsh, and runs the
-  deal.II backend selected from `module`.
+  deal.II backend selected by `solver_parameters["backend"]` or, by default,
+  by `module`.
 - The build is parallel: deal.II is MPI-enabled, so the sidecar starts the
   workbench solver under MPI (`mpirun -np <ranks> fem_app <dim> <mesh> <out>`
   for today's `fem_app` entry point), and the ranks distribute mesh and linear
@@ -136,6 +139,78 @@ Because the sidecar is a separate program, it can be started however the user
 prefers: by hand, by a job scheduler (Slurm, PBS), or by a per-user service
 (launchd on macOS, systemd on Linux, Task Scheduler on Windows). None of that
 touches SolidCraft.
+
+### Solver backends
+
+The sidecar registers every `SolverBackend` implementation in
+`src/solvers/` and prints the list at startup (`solver backends: ...`).
+`BackendRegistry::backend_for(module)` returns the *first registered* backend
+that supports the module, so the registration order in
+`apps/fem_sidecar/main.cc` defines the module defaults:
+
+| Module | Default backend |
+|---|---|
+| `static_structural` | `dealii-elasticity` |
+| `modal` | `dealii-modal` |
+| `thermal` | `dealii-thermal` |
+| `cfd` | `dealii-stokes` |
+| `electromagnetics` | `dealii-magnetostatics` |
+| `acoustics` | `dealii-acoustics` |
+| `multiphysics` | `dealii-cht` |
+
+A study overrides the default with the solver parameter `backend=<id>`:
+
+```json
+"solver_parameters": {"backend": "dealii-parallel-elasticity", "degree": "2"}
+```
+
+`BackendRegistry::backend_for(const Study &)` (in `fem_backends`) implements
+the lookup: an unknown id is a `std::invalid_argument` that lists the
+registered ids, a backend that does not advertise the study's module is also
+rejected, and a study without the parameter falls back to the module default.
+The sidecar uses this helper for the result document and through
+`StudyRunner`, so the reported backend is the one that ran.
+
+The full registry, in registration order (`<dim>` is the instantiation the
+sidecar registers; the class may implement more dimensions):
+
+| Backend id | Class | Module | Registered |
+|---|---|---|---|
+| `dealii-elasticity` | `LinearElasticity<3>` | static_structural | 3D |
+| `dealii-thermal` | `HeatTransfer<3>` | thermal | 3D |
+| `dealii-modal` | `ModalAnalysis<3>` | modal | 3D |
+| `dealii-acoustics` | `Acoustics<3>` | acoustics | 3D |
+| `dealii-magnetostatics` | `Magnetostatics<2>` | electromagnetics | 2D (3D run throws) |
+| `dealii-maxwell` | `Maxwell<2>` | electromagnetics | 2D (3D run throws) |
+| `dealii-stokes` | `Stokes<3>` | cfd | 3D |
+| `dealii-fsi` | `FluidStructureInteraction<2>` | multiphysics | 2D (3D run throws) |
+| `dealii-plasticity` | `Plasticity<3>` | static_structural | 3D |
+| `dealii-contact` | `ContactMechanics<3>` | static_structural | 3D |
+| `dealii-cht` | `ConjugateHeatTransfer<2>` | multiphysics | 2D (3D run throws) |
+| `dealii-finite-strain` | `FiniteStrainElasticity<3>` | static_structural | 3D |
+| `dealii-magnetostatics-3d` | `Magnetostatics3D<3>` | electromagnetics | 3D Nedelec, hexahedra only |
+| `dealii-combustion` | `Combustion<3>` | multiphysics | 3D |
+| `dealii-two-phase-flow` | `TwoPhaseFlow<3>` | cfd | 3D |
+| `dealii-parallel-elasticity` | `ParallelElasticity<3>` | static_structural | 3D |
+| `dealii-parallel-thermal` | `ParallelHeatTransfer<3>` | thermal | 3D |
+| `dealii-parallel-modal` | `ParallelModalAnalysis<3>` | modal | 3D |
+| `dealii-parallel-acoustics` | `ParallelAcoustics<3>` | acoustics | 3D |
+| `dealii-parallel-magnetostatics` | `ParallelMagnetostatics<2>` | electromagnetics | 2D (3D run throws) |
+| `dealii-parallel-maxwell` | `ParallelMaxwell<2>` | electromagnetics | 2D (3D run throws) |
+| `dealii-parallel-stokes` | `ParallelStokes<3>` | cfd | 3D |
+| `dealii-parallel-contact` | `ParallelContact<3>` | static_structural | 3D |
+| `dealii-parallel-plasticity` | `ParallelPlasticity<3>` | static_structural | 3D only |
+| `dealii-parallel-cht` | `ParallelConjugateHeatTransfer<2>` | multiphysics | 2D (3D run throws) |
+
+The `parallel` backends are the MPI-distributed implementations; they run on
+the ranks the sidecar was started with (a single rank is a valid MPI
+communicator) and are selected by id like any other backend.
+
+Two engines are **not** `SolverBackend` implementations and stay separate
+tools: the DEM particle simulation (`fem_dem`, `src/dem/`) and topology
+optimization (`fem_optimization`, `src/optimization/`) are drivers with their
+own APIs and tests, not studies the sidecar dispatches. The `optimization`
+module therefore has no registered backend.
 
 ### The sidecar HTTP API
 

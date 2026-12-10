@@ -13,7 +13,7 @@ StudyResult StudyRunner::run(const Study &study) {
     throw std::invalid_argument("invalid study: " + error.str());
   }
 
-  SolverBackend &backend = registry_.backend_for(study.module);
+  SolverBackend &backend = registry_.backend_for(study);
   backend.prepare(study);
   backend.run();
   return {backend.info().id, backend.status()};

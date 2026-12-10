@@ -18,16 +18,30 @@
 #include <fem/backends/backend_registry.h>
 #include <fem/runtime/study_runner.h>
 #include <fem/solvers/acoustics.h>
+#include <fem/solvers/combustion.h>
 #include <fem/solvers/conjugate_heat_transfer.h>
 #include <fem/solvers/contact.h>
+#include <fem/solvers/finite_strain.h>
 #include <fem/solvers/fsi.h>
 #include <fem/solvers/heat_transfer.h>
 #include <fem/solvers/linear_elasticity.h>
 #include <fem/solvers/magnetostatics.h>
+#include <fem/solvers/magnetostatics3d.h>
 #include <fem/solvers/maxwell.h>
 #include <fem/solvers/modal_analysis.h>
+#include <fem/solvers/parallel_acoustics.h>
+#include <fem/solvers/parallel_conjugate_heat_transfer.h>
+#include <fem/solvers/parallel_contact.h>
+#include <fem/solvers/parallel_elasticity.h>
+#include <fem/solvers/parallel_heat_transfer.h>
+#include <fem/solvers/parallel_magnetostatics.h>
+#include <fem/solvers/parallel_maxwell.h>
+#include <fem/solvers/parallel_modal_analysis.h>
+#include <fem/solvers/parallel_plasticity.h>
+#include <fem/solvers/parallel_stokes.h>
 #include <fem/solvers/plasticity.h>
 #include <fem/solvers/stokes.h>
+#include <fem/solvers/two_phase_flow.h>
 #include <fem/study/study_json.h>
 
 #include <httplib.h>
@@ -148,10 +162,25 @@ void add_backend(fem::BackendRegistry &registry, Probes &probes, std::ostream &w
 
 /// Registers every solver backend the sidecar can run.
 ///
-/// Templated solvers are registered for 3D, except the ones whose header
-/// documents a 2D-only prototype (Magnetostatics, Maxwell, FSI, CHT): their
-/// 3D run() throws, so a 3D study would only fail later.
+/// The order is the module default: BackendRegistry::backend_for(module)
+/// returns the first registered backend supporting the module, so the
+/// original eleven stay first and keep their defaults. A study overrides the
+/// default with the solver parameter `backend=<id>`.
+///
+/// Templated solvers are registered for the dimensions they actually
+/// implement: 3D in general, 2D where the header documents a 2D-only
+/// prototype (Magnetostatics, Maxwell, FSI, CHT and their parallel variants)
+/// and 3D only for the Nedelec Magnetostatics3D and ParallelPlasticity. A
+/// wrong-dimension registration would only fail later, inside run(), so the
+/// dimension is chosen here from the instantiations each translation unit
+/// compiles.
+///
+/// The parallel variants are registered too: MPI is initialised by main() and
+/// a one-rank MPI_COMM_WORLD is a valid parallel communicator, so
+/// `backend=dealii-parallel-<solver>` selects the distributed
+/// implementation while `dealii-<solver>` selects the serial one.
 void register_backends(fem::BackendRegistry &registry, Probes &probes, std::ostream &warn) {
+  // The original eleven: their registration order fixes the module defaults.
   add_backend<fem::LinearElasticity<3>>(registry, probes, warn, "LinearElasticity<3>");
   add_backend<fem::HeatTransfer<3>>(registry, probes, warn, "HeatTransfer<3>");
   add_backend<fem::ModalAnalysis<3>>(registry, probes, warn, "ModalAnalysis<3>");
@@ -164,6 +193,27 @@ void register_backends(fem::BackendRegistry &registry, Probes &probes, std::ostr
   add_backend<fem::Plasticity<3>>(registry, probes, warn, "Plasticity<3>");
   add_backend<fem::ContactMechanics<3>>(registry, probes, warn, "ContactMechanics<3>");
   add_backend<fem::ConjugateHeatTransfer<2>>(registry, probes, warn, "ConjugateHeatTransfer<2>");
+
+  // The rest of the SolverBackend implementations in src/solvers.
+  add_backend<fem::FiniteStrainElasticity<3>>(registry, probes, warn,
+                                              "FiniteStrainElasticity<3>");
+  add_backend<fem::Magnetostatics3D<3>>(registry, probes, warn, "Magnetostatics3D<3>");
+  add_backend<fem::Combustion<3>>(registry, probes, warn, "Combustion<3>");
+  add_backend<fem::TwoPhaseFlow<3>>(registry, probes, warn, "TwoPhaseFlow<3>");
+
+  add_backend<fem::ParallelElasticity<3>>(registry, probes, warn, "ParallelElasticity<3>");
+  add_backend<fem::ParallelHeatTransfer<3>>(registry, probes, warn, "ParallelHeatTransfer<3>");
+  add_backend<fem::ParallelModalAnalysis<3>>(registry, probes, warn,
+                                             "ParallelModalAnalysis<3>");
+  add_backend<fem::ParallelAcoustics<3>>(registry, probes, warn, "ParallelAcoustics<3>");
+  add_backend<fem::ParallelMagnetostatics<2>>(registry, probes, warn,
+                                              "ParallelMagnetostatics<2>");
+  add_backend<fem::ParallelMaxwell<2>>(registry, probes, warn, "ParallelMaxwell<2>");
+  add_backend<fem::ParallelStokes<3>>(registry, probes, warn, "ParallelStokes<3>");
+  add_backend<fem::ParallelContact<3>>(registry, probes, warn, "ParallelContact<3>");
+  add_backend<fem::ParallelPlasticity<3>>(registry, probes, warn, "ParallelPlasticity<3>");
+  add_backend<fem::ParallelConjugateHeatTransfer<2>>(registry, probes, warn,
+                                                      "ParallelConjugateHeatTransfer<2>");
 }
 
 std::string study_stem(const fs::path &study_path) {
@@ -279,6 +329,12 @@ void run_study(fem::BackendRegistry &registry, const Probes &probes, fem::Study 
                const fs::path &base_dir, const fs::path &result_dir, const std::string &stem,
                const std::string &label, StudyOutcome &outcome, std::ostream &log) {
   try {
+    // Select first: an unknown `backend` id is reported as such, even when the
+    // rest of the study is broken. Honours the `backend=<id>` solver parameter
+    // and falls back to the module default; StudyRunner selects the same
+    // backend below.
+    outcome.backend_id = registry.backend_for(study).info().id;
+
     std::error_code ec;
     fs::create_directories(result_dir, ec);
     if (ec) {
@@ -301,8 +357,6 @@ void run_study(fem::BackendRegistry &registry, const Probes &probes, fem::Study 
     if (!study.solver_parameters.contains("output")) {
       study.solver_parameters["output"] = (result_dir / (stem + ".vtu")).string();
     }
-
-    outcome.backend_id = registry.backend_for(study.module).info().id;
 
     fem::StudyRunner runner(registry);
     (void)runner.run(study);

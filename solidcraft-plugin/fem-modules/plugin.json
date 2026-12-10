@@ -20,7 +20,7 @@
             "material": {"type": "string", "title": "Material", "default": "steel", "description": "Material name recorded in the study, such as steel."},
             "material_properties": {"type": "string", "title": "Material properties", "default": "E=210 GPa; nu=0.3; rho=7850 kg/m3", "description": "Semicolon-separated name=value pairs, for example E=210 GPa; nu=0.3."},
             "boundary_conditions": {"type": "string", "title": "Boundary conditions", "default": "fixed=all", "description": "Semicolon-separated name=value pairs the solver reads, for example fixed=all; load=top."},
-            "solver_parameters": {"type": "string", "title": "Solver parameters", "default": "backend=dealii; linear_solver=direct; tolerance=1e-8", "description": "Semicolon-separated name=value pairs for the solver, for example backend=dealii; tolerance=1e-8."},
+            "solver_parameters": {"type": "string", "title": "Solver parameters", "default": "backend=dealii-elasticity; linear_solver=direct; tolerance=1e-8", "description": "Semicolon-separated name=value pairs for the solver, for example backend=dealii-elasticity; tolerance=1e-8."},
             "mesh_path": {"type": "string", "title": "Mesh file", "default": "", "description": "Optional mesh file, relative to the study. Leave empty to mesh the exported STEP."}
           }
         }
@@ -38,7 +38,7 @@
             "material": {"type": "string", "title": "Material", "default": "steel", "description": "Material name recorded in the study, such as steel."},
             "material_properties": {"type": "string", "title": "Material properties", "default": "E=210 GPa; nu=0.3; rho=7850 kg/m3", "description": "Semicolon-separated name=value pairs, for example E=210 GPa; nu=0.3."},
             "boundary_conditions": {"type": "string", "title": "Boundary conditions", "default": "fixed=all", "description": "Semicolon-separated name=value pairs the solver reads, for example fixed=all."},
-            "solver_parameters": {"type": "string", "title": "Solver parameters", "default": "backend=dealii; modes=10; tolerance=1e-8", "description": "Semicolon-separated name=value pairs for the solver, for example modes=10; tolerance=1e-8."},
+            "solver_parameters": {"type": "string", "title": "Solver parameters", "default": "backend=dealii-modal; modes=10; tolerance=1e-8", "description": "Semicolon-separated name=value pairs for the solver, for example modes=10; tolerance=1e-8."},
             "mesh_path": {"type": "string", "title": "Mesh file", "default": "", "description": "Optional mesh file, relative to the study. Leave empty to mesh the exported STEP."}
           }
         }
@@ -56,7 +56,7 @@
             "material": {"type": "string", "title": "Material", "default": "steel", "description": "Material name recorded in the study, such as steel."},
             "material_properties": {"type": "string", "title": "Material properties", "default": "k=45 W/(m K); rho=7850 kg/m3; cp=470 J/(kg K)", "description": "Semicolon-separated name=value pairs, for example k=45 W/(m K); rho=7850 kg/m3."},
             "boundary_conditions": {"type": "string", "title": "Boundary conditions", "default": "temperature=20 degC", "description": "Semicolon-separated name=value pairs the solver reads, for example temperature=20 degC."},
-            "solver_parameters": {"type": "string", "title": "Solver parameters", "default": "backend=dealii; analysis=steady", "description": "Semicolon-separated name=value pairs for the solver, for example analysis=steady."},
+            "solver_parameters": {"type": "string", "title": "Solver parameters", "default": "backend=dealii-thermal; analysis=steady", "description": "Semicolon-separated name=value pairs for the solver, for example analysis=steady."},
             "mesh_path": {"type": "string", "title": "Mesh file", "default": "", "description": "Optional mesh file, relative to the study. Leave empty to mesh the exported STEP."}
           }
         }
@@ -74,7 +74,7 @@
             "material": {"type": "string", "title": "Material", "default": "air", "description": "Fluid name recorded in the study, such as air."},
             "material_properties": {"type": "string", "title": "Fluid properties", "default": "rho=1.204 kg/m3; mu=1.81e-5 Pa s", "description": "Semicolon-separated name=value pairs, for example rho=1.204 kg/m3; mu=1.81e-5 Pa s."},
             "boundary_conditions": {"type": "string", "title": "Boundary conditions", "default": "inlet=1 m/s; outlet=0 Pa", "description": "Semicolon-separated name=value pairs the solver reads, for example inlet=1 m/s; outlet=0 Pa."},
-            "solver_parameters": {"type": "string", "title": "Solver parameters", "default": "backend=dealii; solver=stokes", "description": "Semicolon-separated name=value pairs for the solver, for example solver=stokes."},
+            "solver_parameters": {"type": "string", "title": "Solver parameters", "default": "backend=dealii-stokes; solver=stokes", "description": "Semicolon-separated name=value pairs for the solver, for example solver=stokes."},
             "mesh_path": {"type": "string", "title": "Mesh file", "default": "", "description": "Optional mesh file, relative to the study. Leave empty to mesh the exported STEP."}
           }
         }
@@ -110,7 +110,7 @@
             "material": {"type": "string", "title": "Material", "default": "air", "description": "Medium name recorded in the study, such as air."},
             "material_properties": {"type": "string", "title": "Medium properties", "default": "rho=1.204 kg/m3; c=343 m/s", "description": "Semicolon-separated name=value pairs, for example rho=1.204 kg/m3; c=343 m/s."},
             "boundary_conditions": {"type": "string", "title": "Boundary conditions", "default": "radiation=open", "description": "Semicolon-separated name=value pairs the solver reads, for example radiation=open."},
-            "solver_parameters": {"type": "string", "title": "Solver parameters", "default": "backend=dealii; frequency=1000 Hz", "description": "Semicolon-separated name=value pairs for the solver, for example frequency=1000 Hz."},
+            "solver_parameters": {"type": "string", "title": "Solver parameters", "default": "backend=dealii-acoustics; frequency=1000 Hz", "description": "Semicolon-separated name=value pairs for the solver, for example frequency=1000 Hz."},
             "mesh_path": {"type": "string", "title": "Mesh file", "default": "", "description": "Optional mesh file, relative to the study. Leave empty to mesh the exported STEP."}
           }
         }
@@ -128,7 +128,7 @@
             "material": {"type": "string", "title": "Material", "default": "steel", "description": "Material name recorded in the study, such as steel."},
             "material_properties": {"type": "string", "title": "Material properties", "default": "E=210 GPa; nu=0.3; rho=7850 kg/m3; k=45 W/(m K)", "description": "Semicolon-separated name=value pairs, for example E=210 GPa; k=45 W/(m K)."},
             "boundary_conditions": {"type": "string", "title": "Boundary conditions", "default": "fixed=all; temperature=20 degC", "description": "Semicolon-separated name=value pairs the solver reads, for example fixed=all; temperature=20 degC."},
-            "solver_parameters": {"type": "string", "title": "Solver parameters", "default": "backend=dealii; coupling=partitioned", "description": "Semicolon-separated name=value pairs for the solver, for example coupling=partitioned."},
+            "solver_parameters": {"type": "string", "title": "Solver parameters", "default": "backend=dealii-cht; coupling=partitioned", "description": "Semicolon-separated name=value pairs for the solver, for example coupling=partitioned."},
             "mesh_path": {"type": "string", "title": "Mesh file", "default": "", "description": "Optional mesh file, relative to the study. Leave empty to mesh the exported STEP."}
           }
         }
