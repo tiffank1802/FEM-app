@@ -357,6 +357,30 @@ N-rank nodal displacement field (rel <= 1e-8); the PVTU record and its pieces
 are checked for the displacement, von Mises and equivalent plastic strain
 fields.
 
+`solvers.mpi_fsi` (label `mpi`, `mpiexec -n 2`) covers HPC-MPI-01/02 and
+HPC-IO-01 for partitioned fluid-structure interaction on the regression case of
+`tests/test_fsi.cc`: a Stokes channel over an elastic block, parabolic inlet,
+zero-pressure outlet, solid bottom fixed and solid sides sliding
+(`fixed-x`). `ParallelFSI` runs the same fixed-point coupling as the serial
+`FluidStructureInteraction` backend. Rank 0 reads the MSH file, extracts the
+fluid and solid subdomains and METIS-partitions each one; both are distributed
+with `parallel::fullydistributed::Triangulation` and the `Study` is broadcast.
+The Stokes saddle-point system, the solid stiffness and the Laplace mesh-motion
+system are assembled as PETSc MPI matrices and solved with MUMPS through PETSc
+(full LU; the mesh-motion matrix is symmetric positive definite). The interface
+exchange uses MPI reductions: solid interface displacements are summed and
+counted per vertex, fluid tractions are gathered per face quadrature point, and
+the coupling residual and Aitken dot products are partitioned global sums. The
+fluid mesh moves with the interface and the shared vertices are synchronized
+with `TriangulationBase::communicate_locally_moved_vertices()`. The test
+compares the interface displacement, the outflow and the fluid velocity norm
+with the serial backend (rel <= 1e-4, the tolerance that pins the serial FSI
+regression), requires the coupling iterations to differ by at most 2 and the
+coupling residual to be <= 1e-9, and compares a 1-rank solve on `MPI_COMM_SELF`
+with the 2-rank solve (rel <= 1e-6 on the interface displacement). The fluid
+PVTU record and its pieces are checked for the velocity, pressure and velocity
+magnitude fields, and the solid PVTU for the displacement.
+
 No extra `mpiexec` flags are needed for 2 ranks in the deal.II container
 (OpenMPI, 4 slots): the CTest command is plain `mpiexec -n 2`. Pass
 `--oversubscribe` when asking for more ranks than slots (for example `-n 8` on

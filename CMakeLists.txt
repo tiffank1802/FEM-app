@@ -412,6 +412,24 @@ if(FEM_WITH_DEALII)
           PROPERTIES LABELS "mpi" TIMEOUT 900
         )
 
+        # MPI-parallel fluid-structure interaction on the regression case of
+        # the serial FSI test: the interface displacement, the outflow and the
+        # fluid velocity norm are compared with the serial
+        # FluidStructureInteraction backend, and 1-rank vs 2-rank independence
+        # is checked. See tests/test_mpi_fsi.cc.
+        add_executable(test_mpi_fsi tests/test_mpi_fsi.cc)
+        target_link_libraries(test_mpi_fsi fem_solvers)
+        deal_ii_setup_target(test_mpi_fsi)
+        add_test(NAME solvers.mpi_fsi
+          COMMAND ${DEAL_II_MPIEXEC} ${DEAL_II_MPIEXEC_NUMPROC_FLAG} 2
+                  ${DEAL_II_MPIEXEC_PREFLAGS}
+                  $<TARGET_FILE:test_mpi_fsi>
+                  ${DEAL_II_MPIEXEC_POSTFLAGS}
+        )
+        set_tests_properties(solvers.mpi_fsi
+          PROPERTIES LABELS "mpi" TIMEOUT 900
+        )
+
         # MPI-parallel J2 plasticity on the uniaxial bar of the serial
         # plasticity test. Runs with 2 ranks and compares the stress-strain
         # response and the displacement norm with the serial Plasticity
