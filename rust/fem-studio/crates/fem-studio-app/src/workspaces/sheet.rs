@@ -45,11 +45,8 @@ impl StudioApp {
             ui.separator();
 
             let document = self.document.clone();
-            let (width, depth, thickness) = {
-                let document = read_document(&self.document);
-                let (width, height, thickness) = document.geometry.dimensions();
-                (width, height, thickness)
-            };
+            let (width, depth, thickness) = read_document(&self.document).geometry.dimensions();
+            let hole_diameter = read_document(&self.document).model.hole_diameter();
             ui.columns(3, |columns| {
                 let views = [
                     (
@@ -77,7 +74,6 @@ impl StudioApp {
                 for (column, (name, yaw, pitch, width_label, height_label)) in
                     columns.iter_mut().zip(views)
                 {
-                    let show_hole = name == "Top";
                     draw_orthographic_view(
                         column,
                         &document,
@@ -86,7 +82,7 @@ impl StudioApp {
                         pitch,
                         &width_label,
                         &height_label,
-                        show_hole,
+                        hole_diameter,
                     );
                 }
             });
@@ -103,13 +99,12 @@ fn draw_orthographic_view(
     pitch: f32,
     width_label: &str,
     height_label: &str,
-    show_hole: bool,
+    hole_diameter: Option<f32>,
 ) {
-    let (mesh, hole_diameter, selected_face, face_center) = {
+    let (mesh, selected_face, face_center) = {
         let document = read_document(document);
         (
             document.geometry.mesh.clone(),
-            document.geometry.hole_diameter(),
             document.selected_face,
             document
                 .selected_face
@@ -164,7 +159,7 @@ fn draw_orthographic_view(
         );
         draw_vertical_dimension(&painter, bounds.top(), bounds.bottom(), x, height_label);
 
-        if show_hole {
+        if let Some(hole_diameter) = hole_diameter.filter(|_| name == "Top") {
             let radius = hole_diameter * 0.5;
             let left = camera.project(fem_studio_core::Vec3::new(-radius, 0.0, 0.0), rect);
             let right = camera.project(fem_studio_core::Vec3::new(radius, 0.0, 0.0), rect);
