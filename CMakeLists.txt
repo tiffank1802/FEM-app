@@ -73,6 +73,11 @@ target_link_libraries(fem_study_edit PUBLIC fem_contracts fem_materials fem_proj
 add_library(fem_fdtd src/fdtd/fdtd.cc)
 target_link_libraries(fem_fdtd PUBLIC fem_contracts)
 
+# Sequential geometric ray tracer behind the optics module (the Speos/Zemax
+# analogue of the ANSYS portfolio). Pure C++, so it builds without deal.II.
+add_library(fem_optics src/optics/ray_tracer.cc)
+target_link_libraries(fem_optics PUBLIC fem_contracts)
+
 include(CTest)
 
 if(BUILD_TESTING)
@@ -202,6 +207,11 @@ if(BUILD_TESTING)
   target_link_libraries(test_fdtd PRIVATE fem_fdtd)
   add_test(NAME photonics.fdtd COMMAND test_fdtd)
   set_tests_properties(photonics.fdtd PROPERTIES LABELS "contracts")
+
+  add_executable(test_ray_optics tests/test_ray_optics.cc)
+  target_link_libraries(test_ray_optics PRIVATE fem_optics)
+  add_test(NAME contracts.ray_optics COMMAND test_ray_optics)
+  set_tests_properties(contracts.ray_optics PROPERTIES LABELS "contracts")
 endif()
 
 if(FEM_WITH_DEALII)
