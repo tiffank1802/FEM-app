@@ -57,6 +57,11 @@ target_link_libraries(fem_api PUBLIC fem_commands fem_contracts fem_materials fe
 add_library(fem_materials src/materials/material_card.cc)
 target_link_libraries(fem_materials PUBLIC fem_contracts)
 
+# Fatigue post-processing: ASTM E1049 rainflow counting, Basquin S-N curves,
+# Goodman mean-stress correction and Miner damage. Pure C++, no deal.II.
+add_library(fem_fatigue src/fatigue/fatigue.cc)
+target_link_libraries(fem_fatigue PUBLIC fem_contracts)
+
 # Details-panel mutations on one study payload (materials, boundary
 # conditions, solver parameters, mesh path). Pure C++, shared by the Slint
 # callbacks in ui/main.cc and the tests.
@@ -101,6 +106,10 @@ if(BUILD_TESTING)
   target_link_libraries(test_material_card PRIVATE fem_materials)
   add_test(NAME contracts.material_card COMMAND test_material_card)
 
+  add_executable(test_fatigue tests/test_fatigue.cc)
+  target_link_libraries(test_fatigue PRIVATE fem_fatigue)
+  add_test(NAME contracts.fatigue COMMAND test_fatigue)
+
   set_tests_properties(
     contracts.mesh_meta
     modules.catalog
@@ -108,6 +117,7 @@ if(BUILD_TESTING)
     io.msh_meta
     io.mesh_meta_json
     contracts.material_card
+    contracts.fatigue
     PROPERTIES LABELS "contracts"
   )
 
