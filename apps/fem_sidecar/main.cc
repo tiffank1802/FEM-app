@@ -68,6 +68,7 @@ struct Options {
   bool once = false;
   std::chrono::milliseconds poll_interval{1000};
   int http_port = -1; // -1: HTTP mode disabled; 0: the OS picks a free port
+  std::string http_bind = "127.0.0.1"; // interface the HTTP API binds to
 };
 
 /// Metadata a backend exposes beyond the SolverBackend interface.
@@ -588,18 +589,18 @@ int serve_http(const Options &options, fem::BackendRegistry &registry, Probes &p
 
   int bound_port = options.http_port;
   if (options.http_port == 0) {
-    bound_port = server.bind_to_any_port("127.0.0.1");
+    bound_port = server.bind_to_any_port(options.http_bind);
     if (bound_port < 0) {
-      std::cerr << "fem_sidecar: cannot bind an HTTP port on 127.0.0.1\n";
+      std::cerr << "fem_sidecar: cannot bind an HTTP port on " << options.http_bind << '\n';
       return 1;
     }
-  } else if (!server.bind_to_port("127.0.0.1", options.http_port)) {
-    std::cerr << "fem_sidecar: cannot bind HTTP port " << options.http_port
-              << " on 127.0.0.1\n";
+  } else if (!server.bind_to_port(options.http_bind, options.http_port)) {
+    std::cerr << "fem_sidecar: cannot bind HTTP port " << options.http_port << " on "
+              << options.http_bind << '\n';
     return 1;
   }
 
-  std::cout << "listening on http://127.0.0.1:" << bound_port << std::endl;
+  std::cout << "listening on http://" << options.http_bind << ":" << bound_port << std::endl;
 
   std::thread serving([&server] { server.listen_after_bind(); });
   while (g_interrupted == 0) {
@@ -614,13 +615,15 @@ int serve_http(const Options &options, fem::BackendRegistry &registry, Probes &p
 
 void print_usage(std::ostream &out) {
   out << "usage: fem_sidecar --watch DIR [--output DIR] [--once] [--poll-ms N]\n"
-         "       fem_sidecar --http PORT [--output DIR]\n"
+         "       fem_sidecar --http PORT [--http-bind ADDR] [--output DIR]\n"
          "\n"
          "Runs the deal.II solver backend selected by a study document, either for\n"
          "*.study.json files in a watched folder or as a JSON API for the web UI.\n"
          "\n"
          "  --watch DIR    directory scanned for *.study.json (watcher mode)\n"
-         "  --http PORT    serve the JSON API on 127.0.0.1:PORT (0 picks a free port)\n"
+         "  --http PORT    serve the JSON API on PORT (0 picks a free port)\n"
+         "  --http-bind ADDR  interface to bind (default 127.0.0.1; use 0.0.0.0\n"
+         "                     inside a container with a published port)\n"
          "  --serve PORT   alias for --http\n"
          "  --output DIR   write solver output (and watcher result JSON) under DIR\n"
          "  --once         process the current studies and exit (watcher mode)\n"
@@ -641,7 +644,7 @@ bool parse_cli(int argc, char **argv, Options &options, bool &help, std::string 
   for (int i = 1; i < argc; ++i) {
     const std::string argument = argv[i];
     if (argument == "--watch" || argument == "--output" || argument == "--poll-ms" ||
-        argument == "--http" || argument == "--serve") {
+        argument == "--http" || argument == "--serve" || argument == "--http-bind") {
       if (i + 1 >= argc) {
         error = argument + " needs a value";
         return false;
@@ -651,6 +654,12 @@ bool parse_cli(int argc, char **argv, Options &options, bool &help, std::string 
         options.watch_dir = value;
       } else if (argument == "--output") {
         options.output_dir = value;
+      } else if (argument == "--http-bind") {
+        if (value.empty()) {
+          error = "--http-bind needs a non-empty interface, for example 127.0.0.1 or 0.0.0.0";
+          return false;
+        }
+        options.http_bind = value;
       } else if (argument == "--http" || argument == "--serve") {
         try {
           std::size_t consumed = 0;

@@ -122,6 +122,17 @@ if(EMSCRIPTEN)
   )
 endif()
 
+# Native desktop shell that sends studies to fem_sidecar over HTTP.
+if(NOT EMSCRIPTEN)
+  add_executable(fem_ui_remote main.cc fem_service_factory_remote.cc)
+  target_link_libraries(fem_ui_remote PRIVATE
+    fem_ui_views
+    fem_ui_service
+    fem_ui_jobs
+    fem_project
+  )
+endif()
+
 # Combined desktop executable: Slint renders the UI and deal.II runs the
 # solver. fem_ui_local_service is defined by the deal.II block of the root
 # CMakeLists.txt, so its presence means deal.II was found; Slint is available
@@ -166,7 +177,7 @@ if(BUILD_TESTING)
 endif()
 
 if(WIN32)
-  foreach(target fem_ui fem_ui_local)
+  foreach(target fem_ui fem_ui_local fem_ui_remote)
     if(TARGET ${target})
       add_custom_command(
         TARGET ${target} POST_BUILD
