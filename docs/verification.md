@@ -241,11 +241,21 @@ ROL).
 | ID | Type | Case | Quantity | Tolerance | Evidence |
 |---|---|---|---|---|---|
 | OPT-ANA-01 | analytical | Minimum compliance cantilever/MBB beam (known qualitative optimum) | compliance decrease, volume constraint | compliance <= baseline; volume within 1% of target | `tests/optimization/test_mbb_compliance.cc` |
+| OPT-ANA-02 | analytical | 2D plate with a centred hole under tension, hole shape optimized | compliance history, solid area | compliance decreases monotonically; area within 1e-6 relative of the target; positive mapping determinant | `tests/test_shape_optimization.cc` (CTest `optimization.shape`) |
 | OPT-REG-01 | regression | No-design-change case (uniform density fixed) | objective value | rel <= 1e-10 vs direct solve | CTest |
 | OPT-REG-02 | regression | Optimizer reproducibility | objective/history | exact for deterministic seed/settings | CTest |
 | OPT-BEN-01 | benchmark | Published MBB/topology case | topology/compliance | compliance within 10% of published reference; symmetry/volume satisfied | reference report |
 
 Promotion gate: OPT-ANA-01, OPT-REG-01/02 pass.
+
+Implemented so far: the SIMP topology prototype lives in `include/fem/optimization/topology_optimization.h` and is covered by `optimization.topology` (2D) and `optimization.topology_3d` (CTest label `optimization`). The shape-optimization prototype (`include/fem/optimization/shape_optimization.h`) covers OPT-ANA-02 and the determinism half of OPT-REG-02: a plate with a centred hole is pulled on the right edge, the hole boundary is the design boundary, and the radial offset
+
+```
+delta(theta) = hole_radius * sum_k p_k phi_k(theta),
+phi_0 = 1, phi_{2k-1} = cos(k theta), phi_{2k} = sin(k theta)
+```
+
+is extended harmonically into the domain (Laplace smoothing with every other boundary vertex fixed) and moves the mesh. The objective is the compliance `c = u^T K u` under a constant solid area `A(p) = A(0)`. The sensitivity is the adjoint method: the adjoint of the compliance is the displacement itself, so `dc/dp_k = -u^T (dK/dp_k) u`, where `dK/dp_k` is a central difference of the assembled stiffness on the perturbed meshes and `dA/dp_k` the central difference of the mesh area (semi-analytical: the adjoint is exact, the stiffness derivative is finite-differenced). The optimizer is a projected gradient descent: the compliance gradient is projected on the tangent of the area constraint, the trial design is corrected back to the target area with Newton steps, and a backtracking line search halves the step until the compliance strictly decreases and all mapping determinants are positive. The test also checks the VTU output (displacement and design update) and that invalid parameters are rejected.
 
 ## 6. MPI / HPC checks
 

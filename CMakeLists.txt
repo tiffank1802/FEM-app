@@ -755,6 +755,14 @@ if(FEM_WITH_DEALII)
         PROPERTIES LABELS "optimization" TIMEOUT 600
       )
 
+      add_executable(test_shape_optimization tests/test_shape_optimization.cc)
+      target_link_libraries(test_shape_optimization fem_optimization)
+      deal_ii_setup_target(test_shape_optimization)
+      add_test(NAME optimization.shape COMMAND test_shape_optimization)
+      set_tests_properties(optimization.shape
+        PROPERTIES LABELS "optimization" TIMEOUT 600
+      )
+
       add_executable(test_topology_3d tests/test_topology_3d.cc)
       target_link_libraries(test_topology_3d fem_optimization)
       deal_ii_setup_target(test_topology_3d)

@@ -5,6 +5,7 @@ target_link_libraries(fem_io fem_contracts)
 deal_ii_setup_target(fem_io)
 
 add_library(fem_optimization
+  optimization/shape_optimization.cc
   optimization/topology_optimization.cc
 )
 target_link_libraries(fem_optimization fem_contracts)
