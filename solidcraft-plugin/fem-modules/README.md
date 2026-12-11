@@ -2,8 +2,10 @@
 
 A SolidCraft command plugin that turns the open design into a FEM study. Each
 entry is one simulation module; running it exports the design as STEP and writes
-a study document into a folder the user has granted. The solve happens in the
-native FEM sidecar, never in the plugin (see
+a study document into a folder the user has granted. A report entry reads the
+saved study and the sidecar's result document and writes a Markdown study
+report beside them. The solve happens in
+the native FEM sidecar, never in the plugin (see
 [../../docs/solidcraft-integration.md](../../docs/solidcraft-integration.md)).
 
 It also declares a host-drawn **Simulation** panel (`ui@0.1`) and a **Simulation**
@@ -65,6 +67,13 @@ material and its properties, boundary conditions and solver parameters
 default", so a cleared dialog field never fails. The plugin's defaults apply
 when a field is absent, so a programmatic call may pass `{}`.
 
+`create-report` writes `<study>.report.md` beside the study: the study setup
+from the workspace state, the sidecar's result summary and a short
+interpretation ([The study report](#the-study-report)). It takes an optional
+`study_name` (default: the saved study) and an optional `result_path` (default
+`<study>.result.json`). The Study and Results panels and the workspace's
+Results ribbon group run it.
+
 Two entries serve the material library:
 
 - `materials` filters the embedded library into the Materials panel. It takes
@@ -110,7 +119,7 @@ The Simulation workspace has its own ribbon, three tabs:
 |---|---|
 | Simulation | Structures, Thermal, Fluids |
 | More physics | Electromagnetics, Acoustics, Multiphysics, Optimization |
-| Study | Study (`create-study`), Results (`refresh-results`), Workspace (`workspace-enter`, `workspace-exit`) |
+| Study | Study (`create-study`), Results (`refresh-results`, `create-report`), Workspace (`workspace-enter`, `workspace-exit`) |
 | Materials | Library (`materials`, `use-material`) |
 
 A ribbon name refers to a declared command entry, never to a new command.
@@ -192,12 +201,12 @@ messages. The panels bind to that data:
   the material's properties.
 - **Study**: a `form` on `/study` (module choice, study name, mesh file,
   material and properties, boundary conditions, solver parameters) whose
-  changes run `create-study`, a **Create study** button, a **Refresh results**
-  action, the file convention and an empty state.
+  changes run `create-study`, a **Create study** button, **Refresh results** and
+  **Create report** actions, the file convention and an empty state.
 - **Results**: a form on `/results` (the result file, editable, plus read-only
   backend, status, iterations and error), a `progress` on `/solve/progress`, an
-  `item-list` on `/results/outputs`, a **Refresh results** action and an empty
-  state.
+  `item-list` on `/results/outputs`, **Refresh results** and **Create report**
+  actions and an empty state.
 - **Messages**: an `item-list` on `/messages`, a reload action and an empty
   state.
 
@@ -273,6 +282,26 @@ with its reason, and the entry still returns successfully so the panel can show
 it. A file that does not exist is the panel's empty state, not an error. The
 reply repeats the outcome as JSON, for example
 `{"status":"done","result":"plate.result.json","backend":"dealii-elasticity","iterations":18,"outputs":1}`.
+
+### The study report
+
+`create-report` reads the state saved in the design and the result document,
+then writes `<study>.report.md` through `files.write-file`. The study fields
+come from the saved state, falling back to the module defaults when it is
+empty; the `study_name` and `result_path` inputs override the saved name and
+the result file. The report is plain Markdown with one fixed layout:
+
+| Section | Content |
+|---|---|
+| Title | `# FEM study report: <study>` and a static label; no timestamp, since the plugin has no clock permission |
+| Study | Study, Module, Mesh, Material, Material properties, Boundary conditions, Solver parameters |
+| Result | Result file, Backend, Status, Iterations, Output files, Error |
+| Interpretation | One sentence: converged (`status: "done"`), failed (another status, an error, or an unreadable document) or missing result (no result file) |
+
+The report is written even when the result is missing or unreadable, so the
+study setup is always recorded. The reply repeats the outcome as JSON,
+including the written Markdown as `content`, for example
+`{"status":"written","report":"plate.report.md","study":"plate","result":"plate.result.json","interpretation":"converged","backend":"dealii-elasticity","solver_status":"done","iterations":18,"outputs":1,"content":"# FEM study report: plate\n..."}`.
 
 ## Workspace state in the design
 
@@ -390,11 +419,14 @@ fem-modules 0.1.0 (command plugin): no problems
 entry   fem-modules.static-structural (command; fields: boundary_conditions, material, material_properties, mesh_path, solver_parameters, study_name)
 ... (one line per entry, including create-study with module and the study
      fields, materials with search, use-material with material and module,
-     workspace-enter / workspace-exit with workspace and refresh-results with
-     result_path and study_name)
+     workspace-enter / workspace-exit with workspace, refresh-results with
+     result_path and study_name, and create-report with study_name and
+     result_path)
 $ solidcraft-cli plugin test fem-modules
 pass  acoustics, 57 ms
 pass  cfd, 43 ms
+pass  create-report-failed (create-report), 42 ms
+pass  create-report, 42 ms
 pass  create-study-from-material (create-study), 41 ms
 pass  create-study-from-state (create-study), 40 ms
 pass  create-study-stored (create-study), 41 ms
@@ -422,7 +454,7 @@ pass  workspace-enter-roundtrip (workspace-enter), 36 ms
 pass  workspace-enter-stored (workspace-enter), 37 ms
 pass  workspace-enter, 38 ms
 pass  workspace-exit, 37 ms
-fem-modules 0.1.0: 29 passed, 0 failed, 0 skipped
+fem-modules 0.1.0: 31 passed, 0 failed, 0 skipped
 ```
 
 `plugin check` validates the manifest, permissions and the component's WIT
@@ -430,10 +462,13 @@ world. `plugin test` installs the package in a scratch folder and runs the
 cases in [`tests/`](tests/) on the real host: each case exports the box design
 and checks the written study file, the workspace cases check the hook replies,
 the material cases select from the library (`box-material.sc` is a design a
-selection saved its state into), and the result cases seed the granted folder
+selection saved its state into), the result cases seed the granted folder
 from [`tests/result-grant`](tests/result-grant) and
 [`tests/result-invalid-grant`](tests/result-invalid-grant) to read a real
-document and a broken one. Every run converts the panel and workspace
+document and a broken one, and the report cases seed it from
+[`tests/report-grant`](tests/report-grant) with a successful and a failed
+result document, then check the reply (including the written Markdown) and
+the report file. Every run converts the panel and workspace
 declarations from `describe` and compares them with the manifest. Both commands
 need the SolidCraft CLI.
 
@@ -465,6 +500,9 @@ switch to the **Simulation** workspace from the workspace switcher, or call
 - The plugin has no directory listing, so it cannot discover the sidecar's
   files: it reads the one result file the user names (by default
   `<study>.result.json`).
+- The report carries no timestamp: the plugin has no clock permission, so its
+  header is a static label. A missing or unreadable result is written into the
+  report as such; the report still records the study setup.
 - This host draws `item-tree` and `chart` as "needs a newer SolidCraft"
   placeholders, so the workspace uses `item-list` instead. The `controls`
   widget belongs to `ui_version` 2 and is not used.

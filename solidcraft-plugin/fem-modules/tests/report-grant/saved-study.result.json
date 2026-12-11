@@ -1,0 +1,7 @@
+{
+  "study": "saved-study.study.json",
+  "backend": "dealii-thermal",
+  "status": "done",
+  "iterations": 12,
+  "outputs": ["saved-study.vtu", "saved-study.csv"]
+}

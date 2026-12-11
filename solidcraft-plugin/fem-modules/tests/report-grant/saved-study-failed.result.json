@@ -1,0 +1,8 @@
+{
+  "study": "saved-study.study.json",
+  "backend": "dealii-thermal",
+  "status": "failed",
+  "iterations": 4,
+  "outputs": [],
+  "error": "the linear solver did not converge"
+}
