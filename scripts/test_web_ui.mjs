@@ -13,9 +13,16 @@
  * file, submit, then wait for the asynchronous fetch to reach the UI and assert
  * the backend, status, iterations and outputs it displays.
  *
+ * With FEM_WEB_REAL_SIDECAR set to a running fem_sidecar (for example
+ * http://127.0.0.1:8080), the same flow runs against the real solver instead:
+ * the script checks GET /api/health first and skips with a clear message when
+ * the sidecar is unavailable, then asserts the UI shows a done
+ * dealii-elasticity result with a positive iteration count.
+ *
  * Usage:
  *   node scripts/test_web_ui.mjs
  *   CDP_ENDPOINT=http://127.0.0.1:9222 node scripts/test_web_ui.mjs
+ *   FEM_WEB_REAL_SIDECAR=http://127.0.0.1:8080 node scripts/test_web_ui.mjs
  *
  * Environment:
  *   FEM_WEB_BUILD_DIR      directory with index.html, fem_ui.js and fem_ui.wasm
@@ -24,7 +31,10 @@
  *                          (default: build-web/web-test-artifacts)
  *   FEM_WEB_BOOT_TIMEOUT_MS boot timeout in milliseconds (default: 120000)
  *   FEM_WEB_SUBMIT_TIMEOUT_MS timeout for the asynchronous study result
- *                          (default: 30000)
+ *                          (default: 30000; 300000 in real-sidecar mode)
+ *   FEM_WEB_REAL_SIDECAR   base URL of a running fem_sidecar, e.g.
+ *                          http://127.0.0.1:8080: run the study scenario
+ *                          against the real solver instead of the fake one
  *   CDP_ENDPOINT           connect to an already running Chrome over CDP
  *                          instead of launching a browser
  *   CHROME_PATH            executable used when launching a browser
@@ -39,15 +49,26 @@ import { extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
+// Real-backend mode: point the page at an already running fem_sidecar and
+// assert a real solve instead of the fixed fake result.
+const realSidecarUrl = (process.env.FEM_WEB_REAL_SIDECAR ?? "").replace(/\/+$/, "");
+const realSidecarMode = realSidecarUrl.length > 0;
 const buildDir = resolve(repoRoot, process.env.FEM_WEB_BUILD_DIR ?? "build-web/ui");
 const artifactDir = resolve(
   repoRoot,
   process.env.FEM_WEB_ARTIFACT_DIR ?? "build-web/web-test-artifacts",
 );
-const screenshotPath = join(artifactDir, "fem-ui.png");
-const failedScreenshotPath = join(artifactDir, "fem-ui-submit-failed.png");
+const screenshotPath = join(artifactDir, realSidecarMode ? "fem-ui-real.png" : "fem-ui.png");
+const failedScreenshotPath = join(
+  artifactDir,
+  realSidecarMode ? "fem-ui-real-submit-failed.png" : "fem-ui-submit-failed.png",
+);
 const bootTimeoutMs = Number(process.env.FEM_WEB_BOOT_TIMEOUT_MS ?? 120000);
-const submitTimeoutMs = Number(process.env.FEM_WEB_SUBMIT_TIMEOUT_MS ?? 30000);
+// A real solve takes longer than the fake's fixed answer: allow five minutes
+// unless the caller chose a timeout.
+const submitTimeoutMs = Number(
+  process.env.FEM_WEB_SUBMIT_TIMEOUT_MS ?? (realSidecarMode ? 300000 : 30000),
+);
 const cdpEndpoint = process.env.CDP_ENDPOINT ?? "";
 const python = process.env.PYTHON ?? "python3";
 
@@ -136,6 +157,30 @@ async function waitFor(predicate, what, timeoutMs = 10000, intervalMs = 50) {
 }
 
 /**
+ * Queries GET /api/health on the real sidecar.
+ *
+ * Returns an empty string when it answers {"status": "ok"}, and the reason
+ * otherwise: an unavailable sidecar is a skip, not a failure.
+ */
+async function realSidecarProblem(baseUrl) {
+  try {
+    const response = await fetch(`${baseUrl}/api/health`, {
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) {
+      return `GET /api/health answered HTTP ${response.status}`;
+    }
+    const document = await response.json();
+    if (document.status !== "ok") {
+      return `GET /api/health answered ${JSON.stringify(document)}`;
+    }
+    return "";
+  } catch (error) {
+    return `cannot reach ${baseUrl}: ${error.cause?.message ?? error.message}`;
+  }
+}
+
+/**
  * Starts scripts/fake_sidecar.py and resolves once it prints its base URL.
  * Keeps every stdout line so the test can assert what the browser sent.
  */
@@ -219,6 +264,10 @@ function hasStudyHooks(page) {
  * Drives the Submit study flow through the web test hooks and returns the
  * Results panel state once the asynchronous fetch has been applied.
  *
+ * With realSidecarMode the study runs on the real fem_sidecar and the result
+ * must name the deal.II elasticity backend with a positive iteration count;
+ * otherwise it is checked against the fixed fake result.
+ *
  * Slint draws into a canvas: the page has no DOM nor accessibility tree, so a
  * widget cannot be clicked or read. The hooks call the same Slint callbacks a
  * click emits and read the result-* properties the event loop wrote; only the
@@ -269,10 +318,11 @@ async function submitStudy(page, sidecar) {
     );
   } catch (error) {
     const state = await readResults(page);
-    fail(
-      `${error.message}\nlast Results state: ${JSON.stringify(state)}` +
-        `\nfake sidecar log:\n  ${sidecar.lines.join("\n  ") || "(none)"}`,
-    );
+    const log =
+      sidecar === null
+        ? ""
+        : `\nfake sidecar log:\n  ${sidecar.lines.join("\n  ") || "(none)"}`;
+    fail(`${error.message}\nlast Results state: ${JSON.stringify(state)}${log}`);
   }
 
   const result = await readResults(page);
@@ -280,17 +330,31 @@ async function submitStudy(page, sidecar) {
   if (result.result_status !== "done") {
     problems.push(`result status is "${result.result_status}", expected "done"`);
   }
-  if (result.result_backend !== "fake-elasticity") {
-    problems.push(`result backend is "${result.result_backend}", expected "fake-elasticity"`);
-  }
-  if (result.result_iterations !== "7") {
-    problems.push(`result iterations are "${result.result_iterations}", expected "7"`);
-  }
-  const expectedOutputs = JSON.stringify(["/tmp/fem-fake/1.vtu"]);
-  if (JSON.stringify(result.result_outputs) !== expectedOutputs) {
-    problems.push(
-      `result outputs are ${JSON.stringify(result.result_outputs)}, expected ${expectedOutputs}`,
-    );
+  if (realSidecarMode) {
+    if (result.result_backend !== "dealii-elasticity") {
+      problems.push(
+        `result backend is "${result.result_backend}", expected "dealii-elasticity"`,
+      );
+    }
+    const iterations = Number(result.result_iterations);
+    if (!Number.isInteger(iterations) || iterations <= 0) {
+      problems.push(
+        `result iterations are "${result.result_iterations}", expected a positive count`,
+      );
+    }
+  } else {
+    if (result.result_backend !== "fake-elasticity") {
+      problems.push(`result backend is "${result.result_backend}", expected "fake-elasticity"`);
+    }
+    if (result.result_iterations !== "7") {
+      problems.push(`result iterations are "${result.result_iterations}", expected "7"`);
+    }
+    const expectedOutputs = JSON.stringify(["/tmp/fem-fake/1.vtu"]);
+    if (JSON.stringify(result.result_outputs) !== expectedOutputs) {
+      problems.push(
+        `result outputs are ${JSON.stringify(result.result_outputs)}, expected ${expectedOutputs}`,
+      );
+    }
   }
   if (result.result_error !== "") {
     problems.push(`result error is "${result.result_error}", expected none`);
@@ -299,29 +363,32 @@ async function submitStudy(page, sidecar) {
     problems.push("busy was not cleared after the terminal update");
   }
 
-  // The POST must carry the study built from the active study, with the mesh
-  // path the Set mesh file action stored.
-  await waitFor(
-    () => sidecar.lines.some((line) => line.startsWith("body: ") && line.includes(meshPath)),
-    `the fake sidecar to receive a study with mesh_path ${meshPath}`,
-  );
-
-  // The fake stores the result by id: the GET route returns the same document.
-  const storedResponse = await fetch(`${sidecar.baseUrl}/api/studies/1`);
-  const stored = await storedResponse.json();
-  if (storedResponse.status !== 200 || stored.backend !== "fake-elasticity") {
-    problems.push(
-      `GET /api/studies/1 answered ${storedResponse.status}: ${JSON.stringify(stored)}`,
+  if (!realSidecarMode) {
+    // The POST must carry the study built from the active study, with the mesh
+    // path the Set mesh file action stored.
+    await waitFor(
+      () => sidecar.lines.some((line) => line.startsWith("body: ") && line.includes(meshPath)),
+      `the fake sidecar to receive a study with mesh_path ${meshPath}`,
     );
+
+    // The fake stores the result by id: the GET route returns the same document.
+    const storedResponse = await fetch(`${sidecar.baseUrl}/api/studies/1`);
+    const stored = await storedResponse.json();
+    if (storedResponse.status !== 200 || stored.backend !== "fake-elasticity") {
+      problems.push(
+        `GET /api/studies/1 answered ${storedResponse.status}: ${JSON.stringify(stored)}`,
+      );
+    }
   }
 
   if (problems.length > 0) {
     fail(problems.join("\n"));
   }
   console.log(
-    `web ui test: study result reached the UI: backend=${result.result_backend} ` +
-      `status=${result.result_status} iterations=${result.result_iterations} ` +
-      `outputs=${JSON.stringify(result.result_outputs)}`,
+    `web ui test: study result reached the UI from the ` +
+      `${realSidecarMode ? "real" : "fake"} sidecar: ` +
+      `backend=${result.result_backend} status=${result.result_status} ` +
+      `iterations=${result.result_iterations} outputs=${JSON.stringify(result.result_outputs)}`,
   );
   return result;
 }
@@ -330,7 +397,7 @@ async function submitStudy(page, sidecar) {
  * Makes the sidecar unreachable and submits again: the rejected fetch must
  * surface as a failed Results state with the transport error, and clear busy.
  *
- * The requests are aborted at the network layer instead of stopping the fake
+ * The requests are aborted at the network layer instead of stopping the
  * sidecar: Chrome keeps the connection alive after a successful POST and can
  * hang on a non-idempotent request to a server that just died.
  *
@@ -338,10 +405,10 @@ async function submitStudy(page, sidecar) {
  * network error is filtered out (and consumed) so the final
  * no-console-errors check still means "nothing unexpected".
  */
-async function submitStudyUnreachable(page, sidecar, consoleErrors, failedRequests) {
+async function submitStudyUnreachable(page, apiBaseUrl, consoleErrors, failedRequests) {
   const errorsBefore = consoleErrors.length;
   const failuresBefore = failedRequests.length;
-  await page.route(`${sidecar.baseUrl}/**`, (route) => route.abort("connectionrefused"));
+  await page.route(`${apiBaseUrl}/**`, (route) => route.abort("connectionrefused"));
   await page.evaluate(() => Module._fem_test_submit_study());
   try {
     await page.waitForFunction(
@@ -377,7 +444,7 @@ async function submitStudyUnreachable(page, sidecar, consoleErrors, failedReques
   // The aborted request must be the one we made, and it is expected: remove
   // it from the summary instead of reporting it as a stray failure.
   const aborted = failedRequests.splice(failuresBefore);
-  if (!aborted.some((entry) => entry.includes(sidecar.baseUrl))) {
+  if (!aborted.some((entry) => entry.includes(apiBaseUrl))) {
     problems.push(`the aborted sidecar request was not recorded: ${JSON.stringify(aborted)}`);
   }
 
@@ -398,15 +465,31 @@ async function main() {
     }
   }
 
+  // Check the real sidecar before starting anything: an unavailable backend is
+  // a skip with a clear message, not a test failure.
+  if (realSidecarMode) {
+    const problem = await realSidecarProblem(realSidecarUrl);
+    if (problem !== "") {
+      console.log(`web ui test: real sidecar unavailable (${problem}); skipping`);
+      return;
+    }
+    console.log(`web ui test: real sidecar at ${realSidecarUrl} is healthy`);
+  }
+
   const { chromium } = loadPlaywright();
   const server = await startStaticServer(buildDir);
   const { port } = server.address();
   const url = `http://127.0.0.1:${port}/index.html`;
   console.log(`web ui test: serving ${buildDir} at ${url}`);
 
-  const sidecar = startFakeSidecar();
-  await sidecar.ready;
-  console.log(`web ui test: fake sidecar at ${sidecar.baseUrl}`);
+  let sidecar = null;
+  let apiBaseUrl = realSidecarUrl;
+  if (!realSidecarMode) {
+    sidecar = startFakeSidecar();
+    await sidecar.ready;
+    apiBaseUrl = sidecar.baseUrl;
+    console.log(`web ui test: fake sidecar at ${apiBaseUrl}`);
+  }
 
   let browser;
   try {
@@ -428,10 +511,10 @@ async function main() {
     const page = await context.newPage();
     await page.setViewportSize({ width: 1280, height: 720 });
     // Read by RemoteFemService before the module starts: it points the web UI
-    // at the fake sidecar instead of the default 127.0.0.1:8080.
+    // at the test sidecar instead of the default 127.0.0.1:8080.
     await page.addInitScript((baseUrl) => {
       window.femApiBaseUrl = baseUrl;
-    }, sidecar.baseUrl);
+    }, apiBaseUrl);
 
     const consoleErrors = [];
     const consoleWarnings = [];
@@ -508,7 +591,7 @@ async function main() {
     // Results panel with the values the asynchronous fetch produced.
     await page.screenshot({ path: screenshotPath });
     if (await hasStudyHooks(page)) {
-      await submitStudyUnreachable(page, sidecar, consoleErrors, failedRequests);
+      await submitStudyUnreachable(page, apiBaseUrl, consoleErrors, failedRequests);
       await page.screenshot({ path: failedScreenshotPath });
       console.log(`web ui test: screenshot ${failedScreenshotPath}`);
     }

@@ -390,10 +390,10 @@ EMSCRIPTEN_KEEPALIVE void fem_test_submit_study() {
   }
 }
 
-/// Gives the active study the material and solver parameters a study loaded
-/// from a project file would have. The browser test cannot type into the
-/// details panel editors, so it seeds them directly instead of through a
-/// widget callback.
+/// Gives the active study the material, boundary conditions and solver
+/// parameters a study loaded from a project file would have. The browser test
+/// cannot type into the details panel editors, so it seeds them directly
+/// instead of through a widget callback.
 EMSCRIPTEN_KEEPALIVE void fem_test_seed_study() {
   if (g_web_test_hooks != nullptr) {
     g_web_test_hooks->seed_study();
@@ -938,6 +938,13 @@ int main(int argc, char **argv) {
     entry->study.materials["domain"] = "E=210000;nu=0.3";
     entry->study.solver_parameters["degree"] = "1";
     entry->study.solver_parameters["tolerance"] = "1e-10";
+    // A real solve needs constraints and a load. The window cannot edit
+    // boundary conditions yet, so seed the pair tests/test_fem_sidecar_http.cc
+    // submits: the bottom face fixed, a traction on the top face.
+    if (entry->study.boundary_conditions.empty()) {
+      entry->study.boundary_conditions["boundary_1"] = "fixed";
+      entry->study.boundary_conditions["boundary_2"] = "traction=100";
+    }
     refresh_details(*window, project, selected_node);
   };
   web_test_hooks.submit_study = [&] { window->invoke_submit_study(); };
