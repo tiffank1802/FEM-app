@@ -29,15 +29,17 @@ namespace fem {
 ///   number, `-` or `1`). A missing domain material, or an entry without a
 ///   permeability, defaults to `1` (vacuum); unknown properties and
 ///   non-positive relative permeabilities are rejected.
-/// - `boundary_conditions`: not used by the prototype. The vector potential
-///   vanishes on every boundary (`A_z = 0`, homogeneous Dirichlet, the
-///   magnetic analogue of a pressure-release wall); a non-empty map is
-///   rejected. Inhomogeneous `A_z` values and the `dA_z/dn = 0`
-///   (magnetic-insulation) condition are the next step.
-/// - `solver_parameters`: `current_density` (uniform `J_z`, required), and
-///   optional `degree` (default 1), `output` (VTU path, defaults to the mesh
-///   path with a `.vtu` extension), `max_iterations` (default 1000) and
-///   `tolerance` (relative CG residual, default `1e-9`).
+/// - `boundary_conditions[name]`: optional Dirichlet data
+///   `"A_z=<expression>"` on the named boundary (`boundary_<id>`), with the
+///   position variables `x`, `y`, `z` and the constant `pi`. Boundaries
+///   without an entry keep `A_z = 0` (the magnetic analogue of a
+///   pressure-release wall). The `dA_z/dn = 0` (magnetic-insulation)
+///   condition is the next step.
+/// - `solver_parameters`: exactly one of `current_density` (uniform `J_z`) or
+///   `source` (`J_z` as an expression of the position, same syntax as the
+///   boundary data); optional `degree` (default 1), `output` (VTU path,
+///   defaults to the mesh path with a `.vtu` extension), `max_iterations`
+///   (default 1000) and `tolerance` (relative CG residual, default `1e-9`).
 ///
 /// Mesh coordinates are used as read, like in the other deal.II backends: no
 /// length conversion is applied. `J_z`, `mu` and the mesh length must form a
@@ -76,7 +78,8 @@ public:
   /// Relative permeability used by the last run().
   double relative_permeability() const noexcept { return relative_permeability_; }
 
-  /// Uniform current density `J_z` used by the last run().
+  /// Uniform current density `J_z` used by the last run(); `0` when the
+  /// source was given as an expression (`source`).
   double current_density() const noexcept { return current_density_; }
 
   /// VTU file written by the last run().

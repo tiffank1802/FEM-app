@@ -192,10 +192,34 @@ deal.II building blocks: `step-81` (time-harmonic Maxwell), `step-97/98`
 | EM-ANA-01 | analytical | Magnetostatic conductor / Biot-Savart-solvable geometry | B/H field at probe points | rel <= 5% (mesh refined) | `tests/em/test_magnetostatic_wire.cc` |
 | EM-ANA-02 | analytical | Time-harmonic waveguide / manufactured Maxwell | field components | rel <= 3% or MMS order >= p | `tests/em/test_waveguide_or_mms.cc` |
 | EM-MMS-01 | mms | Manufactured Maxwell/curl-curl source (Nedelec) | `L2`/H(curl) error | observed order consistent with element | `tests/em/test_mms_maxwell.cc` |
+| EM-MMS-02 | mms | Manufactured 2D TM Maxwell (`-Delta E_z - k^2 E_z = f`, exact Dirichlet) | `L2`/`H1` `E_z` error | observed order 2 / 1 for P1, 4 levels, tol 0.2 | `tests/verification/electromagnetics/verify_mms_maxwell.cc` + `reference/mms_maxwell_*.csv` (CTest `electromagnetics.mms_maxwell_*`) |
+| EM-MMS-03 | mms | Manufactured 2D magnetostatics (`-div((1/mu) grad A_z) = J_z`, exact Dirichlet) | `L2`/`H1` `A_z` error | observed order 2 / 1 for P1, 4 levels, tol 0.2 | `tests/verification/electromagnetics/verify_mms_magnetostatics.cc` + `reference/mms_magnetostatics_*.csv` (CTest `electromagnetics.mms_magnetostatics_*`) |
 | EM-REG-01 | regression | Divergence constraint / gauge (as applicable) | div B or residual norm | abs <= 1e-10 (solver tolerance) | CTest |
 | EM-XC-01 | cross-code | Magnetostatic benchmark in Elmer/GetDP | field values | rel <= 10% initial, tighten after mesh study | manual record |
 
 Promotion gate: EM-ANA-01 or EM-MMS-01 passes; EM-REG-01 passes.
+
+Implemented so far: EM-MMS-02 and EM-MMS-03 live in
+`tests/verification/electromagnetics/` (CTest label `electromagnetics`). Both
+drive the 2D deal.II backends through the same Study vocabulary as the other
+MMS cases and check the P1 orders `L2 ~ 2`, `H1 ~ 1` on quad and simplex
+meshes over four refinement levels:
+
+- EM-MMS-02 (`verify_mms_maxwell.cc`) solves the driven TM problem
+  `-Delta E_z - k^2 E_z = f` with `k = 1` and the exact
+  `E_z = sin(pi x) sin(pi y) + x y`, so
+  `f = (2 pi^2 - 1) sin(pi x) sin(pi y) - x y`, with exact Dirichlet data on
+  all four sides.
+- EM-MMS-03 (`verify_mms_magnetostatics.cc`) solves
+  `-div((1/mu) grad A_z) = J_z` in vacuum with the exact
+  `A_z = sin(pi x) sin(pi y) + x`, so
+  `J_z = (2 pi^2 / mu_0) sin(pi x) sin(pi y)`.
+
+The derivations, provenance and golden-file conventions are documented in
+`tests/verification/electromagnetics/README.md`. The solver hooks added for
+these cases are the volumetric source (`source`), the Maxwell wavenumber
+(`wavenumber`) and expression-valued Dirichlet data
+(`E_z=<expression>` / `A_z=<expression>`).
 
 ### 5.6 Fluid dynamics (`cfd`)
 

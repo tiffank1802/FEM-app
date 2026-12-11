@@ -28,15 +28,27 @@ namespace fem {
 ///   dimensionless numbers (a bare number, `-` or `1`). A missing domain
 ///   material, or an entry without a property, defaults to `1` (vacuum);
 ///   unknown properties and non-positive values are rejected.
-/// - `boundary_conditions`: not used by the prototype. Every boundary is a
-///   perfect electric conductor (`E_z = 0`, homogeneous Dirichlet); a
-///   non-empty map is rejected. Impedance/absorbing walls, ports and the
-///   driven time-harmonic problem are the next step (see below).
-/// - `solver_parameters`: optional `degree` (default 1), `num_modes` (number
-///   of requested eigenpairs, default 6), `output` (VTU path, defaults to the
-///   mesh path with a `.vtu` extension) and `eigensolver` (`auto` by default:
-///   `slepc` when deal.II is built with SLEPc, else `lapack`; the dense
-///   `lapack` fallback is meant for small problems only).
+/// - `boundary_conditions[name]`: optional Dirichlet data
+///   `"E_z=<expression>"` on the named boundary (`boundary_<id>`), with the
+///   position variables `x`, `y`, `z` and the constant `pi`. Boundaries
+///   without an entry are perfect electric conductors (`E_z = 0`). Impedance
+///   walls and ports are the next step.
+/// - `solver_parameters`: optional `degree` (default 1) and `output` (VTU
+///   path, defaults to the mesh path with a `.vtu` extension).
+///
+/// Two problems are solved:
+/// - **Eigenmodes** (default): `-Delta E_z = k_c^2 E_z`, with `num_modes`
+///   (number of requested eigenpairs, default 6) and `eigensolver` (`auto` by
+///   default: `slepc` when deal.II is built with SLEPc, else `lapack`; the
+///   dense `lapack` fallback is meant for small problems only).
+/// - **Driven problem**: `-Delta E_z - k^2 E_z = f`, selected by any of
+///   `wavenumber` (`k`, default 0), `source` (`f` as an expression, the same
+///   syntax as the boundary data) or a non-empty `boundary_conditions` map.
+///   It is solved with CG/SSOR, which requires the operator to be positive
+///   definite, i.e. `k^2` below the smallest Dirichlet eigenvalue of the
+///   domain; `max_iterations` (default 1000) and `tolerance` (relative
+///   residual, default `1e-9`) tune the solve. The written VTU contains
+///   `E_z`.
 ///
 /// The two material properties enter only the frequency: for a homogeneously
 /// filled guide the cutoff wavenumber is geometric, while the speed of light
@@ -52,8 +64,9 @@ namespace fem {
 /// deal.II is built with SLEPc, otherwise with a dense LAPACK eigensolver that
 /// is only suitable for small problems.
 ///
-/// The written VTU contains one electric-field mode per mode
-/// (`E_z_mode_1`, ...), each normalized to a maximum absolute value of one.
+/// The written VTU of the eigenmode problem contains one electric-field mode
+/// per mode (`E_z_mode_1`, ...), each normalized to a maximum absolute value
+/// of one; the driven problem writes the field `E_z`.
 ///
 /// Next step: 3D vector Maxwell with Nedelec elements (`FE_Nedelec`, the
 /// curl-curl formulation of step-81), then the driven time-harmonic problem
