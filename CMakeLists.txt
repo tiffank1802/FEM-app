@@ -656,6 +656,19 @@ if(FEM_WITH_DEALII)
         PROPERTIES LABELS "multiphysics" TIMEOUT 900
       )
 
+      # Slotless permanent-magnet machine cross-section: the Maxwell-stress
+      # torque over a rotor-angle sweep (periodicity, sign change, mean) against
+      # the analytical slotless model, and the stator temperature rise against
+      # the analytical thermal resistance of the ring. See
+      # tests/test_motor_analysis.cc.
+      add_executable(test_motor_analysis tests/test_motor_analysis.cc)
+      target_link_libraries(test_motor_analysis fem_solvers)
+      deal_ii_setup_target(test_motor_analysis)
+      add_test(NAME solvers.motor_analysis COMMAND test_motor_analysis)
+      set_tests_properties(solvers.motor_analysis
+        PROPERTIES LABELS "multiphysics" TIMEOUT 900
+      )
+
       # One-step Arrhenius combustion: 0D auto-ignition against an RK4 ODE
       # reference, 1D advection of an ignition front, input validation.
       # See tests/test_combustion.cc.
