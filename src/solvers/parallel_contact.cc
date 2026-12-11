@@ -292,6 +292,15 @@ template <int dim> void ParallelContact<dim>::solve() {
     }
     penalty = default_penalty_factor * largest_modulus;
   }
+  // Coulomb friction is only implemented by the serial ContactMechanics
+  // backend. Reject it here instead of silently solving frictionless.
+  if (const auto found = study.solver_parameters.find("friction");
+      found != study.solver_parameters.end() &&
+      parse_double(found->second, "solver parameter 'friction'") != 0.0) {
+    throw std::runtime_error(
+        "solver parameter 'friction' is not supported by the MPI-parallel contact backend "
+        "'dealii-parallel-contact'; use the serial ContactMechanics backend");
+  }
 
   std::filesystem::path output_file(study.mesh_path);
   output_file.replace_extension(".pvtu");
@@ -499,7 +508,7 @@ template <int dim> void ParallelContact<dim>::solve() {
   //   gap = gap0 - sum(weight * u_dof)
   // and the multiplier of the row is the compressive nodal force. The node
   // list is identical on every rank, so the pair list is too.
-  std::vector<ContactPair> pairs;
+  std::vector<ContactPair<dim>> pairs;
   ContactPlane<dim> plane;
 
   // Which body (subdomain) each contact boundary belongs to.
@@ -562,7 +571,7 @@ template <int dim> void ParallelContact<dim>::solve() {
     for (const auto &[key, node] : all_nodes) {
       // Initial normal gap, (origin - point) . normal.
       const double gap0 = (plane.origin - node.point) * plane.normal;
-      ContactPair pair;
+      ContactPair<dim> pair;
       pair.gap0 = gap0;
       pair.area = node.area;
       pair.slave_key = key;
@@ -640,7 +649,7 @@ template <int dim> void ParallelContact<dim>::solve() {
       std::vector<dealii::types::global_dof_index> projection_dofs(dofs_per_cell);
       projection.cell->get_dof_indices(projection_dofs);
 
-      ContactPair pair;
+      ContactPair<dim> pair;
       pair.gap0 = (projection.point - node.point) * normal;
       pair.area = node.area;
       pair.slave_key = key;

@@ -92,6 +92,11 @@ template <int dim> void ContactMechanics<dim>::run() {
   contact_force_ = 0.0;
   maximum_contact_pressure_ = 0.0;
   force_imbalance_ = 0.0;
+  friction_coefficient_ = 0.0;
+  friction_force_ = 0.0;
+  sticking_pairs_ = 0;
+  slipping_pairs_ = 0;
+  maximum_slip_ = 0.0;
   slave_material_ = 0;
   contact_resultants_.clear();
   output_path_.clear();
@@ -229,6 +234,38 @@ template <int dim> void ContactMechanics<dim>::solve() {
       largest_modulus = std::max(largest_modulus, material.youngs_modulus);
     }
     penalty = default_penalty_factor * largest_modulus;
+  }
+
+  // Coulomb friction coefficient (0 keeps the frictionless path) and the
+  // tangential penalty of the friction regularisation.
+  double friction = default_friction;
+  if (const auto found = study_.solver_parameters.find("friction");
+      found != study_.solver_parameters.end()) {
+    friction = parse_double(found->second, "solver parameter 'friction'");
+    if (friction < 0.0) {
+      throw std::runtime_error("solver parameter 'friction' must be non-negative, got " +
+                               found->second);
+    }
+  }
+  double friction_penalty = penalty;
+  if (const auto found = study_.solver_parameters.find("friction_penalty");
+      found != study_.solver_parameters.end()) {
+    friction_penalty = parse_double(found->second, "solver parameter 'friction_penalty'");
+    if (!(friction_penalty > 0.0)) {
+      throw std::runtime_error("solver parameter 'friction_penalty' must be positive, got " +
+                               found->second);
+    }
+  }
+  // Regularization of the slip direction in the friction tangent: keeps the
+  // saddle-point system invertible when a point slips in a one-dimensional
+  // tangent space (2d). It does not change the converged solution.
+  constexpr double friction_regularization = 0.5;
+  if (friction > 0.0 &&
+      study_.solver_parameters.find("max_iterations") == study_.solver_parameters.end()) {
+    // The slip amount of a friction point converges at a structural-stiffness
+    // rate, so frictional solves need a larger iteration budget than
+    // frictionless ones.
+    max_iterations = 500;
   }
 
   std::filesystem::path output_file(study_.mesh_path);
@@ -394,7 +431,7 @@ template <int dim> void ContactMechanics<dim>::solve() {
   // Pairs of the contact constraints. In both modes a pair is one row
   //   gap = gap0 - sum(weight * u_dof)
   // and the multiplier of the row is the compressive nodal force.
-  std::vector<ContactPair> pairs;
+  std::vector<ContactPair<dim>> pairs;
   ContactPlane<dim> plane;
 
   if (!two_body) {
@@ -422,7 +459,7 @@ template <int dim> void ContactMechanics<dim>::solve() {
       node.key = key;
       // Initial normal gap, (origin - point) . normal.
       const double gap0 = (plane.origin - node.point) * plane.normal;
-      ContactPair pair;
+      ContactPair<dim> pair;
       pair.gap0 = gap0;
       pair.area = node.area;
       pair.slave_key = key;
@@ -432,6 +469,21 @@ template <int dim> void ContactMechanics<dim>::solve() {
           continue;
         }
         pair.entries.push_back({dof, component, plane.normal[component], node.material});
+      }
+      if (friction > 0.0) {
+        // Tangential gap operator: the rigid plane does not move, so only the
+        // slave dofs enter, with the tangent basis of the plane normal.
+        pair.tangents = tangent_basis<dim>(plane.normal);
+        for (const ContactEntry &entry : pair.entries) {
+          for (unsigned int tangent = 0; tangent < dim - 1; ++tangent) {
+            const double weight = pair.tangents[tangent][entry.component];
+            if (std::abs(weight) <= 1e-14) {
+              continue;
+            }
+            pair.tangential_entries.push_back(
+                {entry.dof, entry.component, tangent, weight, entry.material});
+          }
+        }
       }
       pairs.push_back(std::move(pair));
     }
@@ -503,13 +555,17 @@ template <int dim> void ContactMechanics<dim>::solve() {
       std::vector<dealii::types::global_dof_index> projection_dofs(dofs_per_cell);
       projection.cell->get_dof_indices(projection_dofs);
 
-      ContactPair pair;
+      ContactPair<dim> pair;
       pair.gap0 = (projection.point - node.point) * normal;
       pair.area = node.area;
       pair.slave_key = key;
+      if (friction > 0.0) {
+        pair.tangents = tangent_basis<dim>(normal);
+      }
       std::set<dealii::types::global_dof_index> pair_dofs;
 
-      const auto add_entry = [&pair, &pair_dofs](const ContactEntry &entry) {
+      const auto add_entry = [&pair, &pair_dofs, &friction](const ContactEntry &entry,
+                                                            const double scale) {
         if (!pair_dofs.insert(entry.dof).second) {
           throw std::runtime_error(
               "the two contact surfaces share support point dof " +
@@ -517,6 +573,18 @@ template <int dim> void ContactMechanics<dim>::solve() {
               "; the bodies must be disconnected subdomains (leave a gap between them)");
         }
         pair.entries.push_back(entry);
+        if (friction > 0.0) {
+          // Tangential gap operator: slave weights are the tangent components,
+          // master weights are the interpolated (-shape) tangent components.
+          for (unsigned int tangent = 0; tangent < dim - 1; ++tangent) {
+            const double weight = scale * pair.tangents[tangent][entry.component];
+            if (std::abs(weight) <= 1e-14) {
+              continue;
+            }
+            pair.tangential_entries.push_back(
+                {entry.dof, entry.component, tangent, weight, entry.material});
+          }
+        }
       };
 
       for (unsigned int component = 0; component < dim; ++component) {
@@ -524,7 +592,7 @@ template <int dim> void ContactMechanics<dim>::solve() {
         if (constraints.is_constrained(dof)) {
           continue;
         }
-        add_entry({dof, component, normal[component], slave_material});
+        add_entry({dof, component, normal[component], slave_material}, 1.0);
       }
       for (unsigned int i = 0; i < dofs_per_cell; ++i) {
         const double shape = projection_values.shape_value(i, 0);
@@ -536,7 +604,7 @@ template <int dim> void ContactMechanics<dim>::solve() {
           continue;
         }
         const auto [component, base] = fe_system.system_to_component_index(i);
-        add_entry({dof, component, -shape * normal[component], master_material});
+        add_entry({dof, component, -shape * normal[component], master_material}, -shape);
       }
 
       if (!pair.entries.empty()) {
@@ -554,6 +622,13 @@ template <int dim> void ContactMechanics<dim>::solve() {
   //   [ B   0  ] [t] = [g0]
   // with B the nodal normal gap operator of the active points, and the active
   // set follows the primal-dual criterion `t - penalty * gap > 0`.
+  //
+  // Coulomb friction is regularised with a tangential penalty: every contact
+  // point carries a tangential multiplier vector `lambda_t` whose elastic
+  // predictor `k_t (g_t - gamma)` is radially return-mapped onto the Coulomb
+  // cone `|lambda_t| <= mu * t`, `gamma` being the accumulated plastic slip.
+  // The tangential penalty stiffness is part of the saddle-point tangent, so a
+  // slipping point never leaves the system without tangential stiffness.
   const std::size_t n_dofs = dof_handler.n_dofs();
   const std::size_t n_pairs = pairs.size();
   const std::size_t n_kkt = n_dofs + n_pairs;
@@ -575,6 +650,13 @@ template <int dim> void ContactMechanics<dim>::solve() {
       kkt_dsp.add(entry.dof, n_dofs + pair);
     }
     kkt_dsp.add(n_dofs + pair, n_dofs + pair);
+    // Tangential tangent couples the dofs of a pair in every tangent
+    // direction; slave and master dofs are not elastically connected.
+    for (const TangentialEntry &i : pairs[pair].tangential_entries) {
+      for (const TangentialEntry &j : pairs[pair].tangential_entries) {
+        kkt_dsp.add(i.dof, j.dof);
+      }
+    }
   }
   dealii::SparsityPattern kkt_sparsity;
   kkt_sparsity.copy_from(kkt_dsp);
@@ -584,6 +666,16 @@ template <int dim> void ContactMechanics<dim>::solve() {
 
   std::vector<char> is_active(n_pairs, 0);
   std::vector<double> dual(n_pairs, 0.0);
+
+  // Coulomb friction state per contact pair: the tangential multiplier in the
+  // tangent basis, the accumulated plastic slip, its trial value of the
+  // current iteration, the tangential gap and the stick/slip state. The slip
+  // is committed at the end of every load step: friction is path dependent.
+  std::vector<std::array<double, dim - 1>> friction_force(n_pairs);
+  std::vector<std::array<double, dim - 1>> friction_slip(n_pairs);
+  std::vector<std::array<double, dim - 1>> friction_slip_trial(n_pairs);
+  std::vector<std::array<double, dim - 1>> tangential_gaps(n_pairs);
+  std::vector<char> sticking(n_pairs, 1);
 
   // Nodal normal gaps, g = gap0 - sum(weight * u).
   const auto evaluate_gaps = [&](std::vector<double> &gaps) {
@@ -595,6 +687,74 @@ template <int dim> void ContactMechanics<dim>::solve() {
       }
       gaps[pair] = pairs[pair].gap0 - gap_operator;
     }
+  };
+
+  // Nodal tangential gaps, g_t = sum(weight * u): relative tangential
+  // displacement of the slave point against the master (or the rigid plane).
+  const auto evaluate_tangential_gaps = [&]() {
+    for (std::size_t pair = 0; pair < n_pairs; ++pair) {
+      tangential_gaps[pair] = {};
+      for (const TangentialEntry &entry : pairs[pair].tangential_entries) {
+        tangential_gaps[pair][entry.tangent] += entry.weight * solution(entry.dof);
+      }
+    }
+  };
+
+  // Radial return mapping of the friction force. Elastic predictor
+  // `trial = k_t * (g_t - gamma)`; inside the Coulomb cone the point sticks
+  // with `lambda = trial`, outside it slips with `lambda = mu * t * n` and the
+  // plastic slip grows by the radial excess, `gamma += (|trial| - mu t) / k_t
+  // * n`. Returns true once the multiplier, the slip and the stick/slip set
+  // have converged.
+  const auto update_friction = [&]() {
+    evaluate_tangential_gaps();
+    std::vector<char> new_sticking = sticking;
+    double maximum_change = 0.0;
+    double scale = 1.0;
+    for (std::size_t pair = 0; pair < n_pairs; ++pair) {
+      if (pairs[pair].tangential_entries.empty()) {
+        continue;
+      }
+      const double cap = friction * std::max(dual[pair], 0.0);
+      scale = std::max(scale, cap);
+      const std::array<double, dim - 1> previous = friction_force[pair];
+      if (!is_active[pair] || !pair_free[pair]) {
+        friction_force[pair] = {};
+        friction_slip_trial[pair] = friction_slip[pair];
+        new_sticking[pair] = 1;
+      } else {
+        std::array<double, dim - 1> trial{};
+        double trial_norm = 0.0;
+        for (unsigned int tangent = 0; tangent < dim - 1; ++tangent) {
+          trial[tangent] =
+              friction_penalty * (tangential_gaps[pair][tangent] - friction_slip[pair][tangent]);
+          trial_norm += trial[tangent] * trial[tangent];
+        }
+        trial_norm = std::sqrt(trial_norm);
+        if (trial_norm <= cap) {
+          friction_force[pair] = trial; // stick
+          friction_slip_trial[pair] = friction_slip[pair];
+          new_sticking[pair] = 1;
+        } else {
+          // Slip: the force lies on the Coulomb cone, opposed to the slip.
+          for (unsigned int tangent = 0; tangent < dim - 1; ++tangent) {
+            friction_force[pair][tangent] = cap * trial[tangent] / trial_norm;
+            friction_slip_trial[pair][tangent] =
+                friction_slip[pair][tangent] +
+                (trial_norm - cap) / friction_penalty * trial[tangent] / trial_norm;
+          }
+          new_sticking[pair] = 0;
+        }
+      }
+      double change = 0.0;
+      for (unsigned int tangent = 0; tangent < dim - 1; ++tangent) {
+        change = std::max(change, std::abs(friction_force[pair][tangent] - previous[tangent]));
+      }
+      maximum_change = std::max(maximum_change, change);
+    }
+    const bool sets_unchanged = new_sticking == sticking;
+    sticking = new_sticking;
+    return sets_unchanged && maximum_change <= 1e-8 * scale;
   };
 
   // Smallest gap over the quadrature points of the contact faces (the contact
@@ -655,13 +815,20 @@ template <int dim> void ContactMechanics<dim>::solve() {
     }
   };
 
-  // One saddle-point solve for the current active set.
+  // One saddle-point Newton step for the current active and stick/slip sets.
+  // The KKT system is solved for the increments (du, dt):
+  //   [ K + k_t B_t^T B_t   B_n^T ] [du]   [ f - K u - B_n^T t - B_t^T lambda ]
+  //   [ B_n                 0     ] [dt] = [ g0 - B_n u                        ]
   const auto solve_active_set = [&]() {
     kkt_matrix = 0.0;
     kkt_rhs = 0.0;
     for (unsigned int i = 0; i < n_dofs; ++i) {
       kkt_rhs(i) = external_force(i);
     }
+    // f - K u
+    dealii::Vector<double> stiffness_times_solution(n_dofs);
+    stiffness_matrix.vmult(stiffness_times_solution, solution);
+    kkt_rhs -= stiffness_times_solution;
     for (unsigned int row = 0; row < n_dofs; ++row) {
       for (unsigned int entry = 0; entry < sparsity_pattern.row_length(row); ++entry) {
         const unsigned int column = sparsity_pattern.column_number(row, entry);
@@ -675,10 +842,59 @@ template <int dim> void ContactMechanics<dim>::solve() {
         kkt_matrix.set(row, row, 1.0);
         continue;
       }
-      kkt_rhs(row) = pairs[pair].gap0;
+      double gap_operator = 0.0;
+      for (const ContactEntry &entry : pairs[pair].entries) {
+        gap_operator += entry.weight * solution(entry.dof);
+        kkt_rhs(entry.dof) -= dual[pair] * entry.weight;
+      }
+      kkt_rhs(row) = pairs[pair].gap0 - gap_operator;
       for (const ContactEntry &entry : pairs[pair].entries) {
         kkt_matrix.add(row, entry.dof, entry.weight);
         kkt_matrix.add(entry.dof, row, entry.weight);
+      }
+    }
+    if (friction > 0.0) {
+      // Tangential tangent of every contacting point and the current friction
+      // force. Sticking points use the elastic penalty tangent; slipping
+      // points use the consistent tangent of the radial return mapping,
+      // `k_t (I - (1 - eps) n n^T)` with `n` the slip direction and `eps` a
+      // small regularization of the slip direction, so the Newton step is
+      // exact in the stick direction and stays well posed while slipping.
+      for (std::size_t pair = 0; pair < n_pairs; ++pair) {
+        if (!is_active[pair] || pairs[pair].tangential_entries.empty()) {
+          continue;
+        }
+        std::array<double, dim - 1> direction{};
+        double direction_norm = 0.0;
+        for (unsigned int tangent = 0; tangent < dim - 1; ++tangent) {
+          direction[tangent] = friction_force[pair][tangent];
+          direction_norm += direction[tangent] * direction[tangent];
+        }
+        direction_norm = std::sqrt(direction_norm);
+        if (direction_norm > 0.0) {
+          for (unsigned int tangent = 0; tangent < dim - 1; ++tangent) {
+            direction[tangent] /= direction_norm;
+          }
+        }
+        for (const TangentialEntry &entry : pairs[pair].tangential_entries) {
+          kkt_rhs(entry.dof) -= friction_force[pair][entry.tangent] * entry.weight;
+        }
+        for (const TangentialEntry &i : pairs[pair].tangential_entries) {
+          for (const TangentialEntry &j : pairs[pair].tangential_entries) {
+            double tangent_stiffness = 0.0;
+            if (sticking[pair]) {
+              tangent_stiffness = i.tangent == j.tangent ? friction_penalty : 0.0;
+            } else {
+              tangent_stiffness =
+                  friction_penalty *
+                  ((i.tangent == j.tangent ? 1.0 : 0.0) -
+                   (1.0 - friction_regularization) * direction[i.tangent] * direction[j.tangent]);
+            }
+            if (tangent_stiffness != 0.0) {
+              kkt_matrix.add(i.dof, j.dof, tangent_stiffness * i.weight * j.weight);
+            }
+          }
+        }
       }
     }
 
@@ -688,17 +904,30 @@ template <int dim> void ContactMechanics<dim>::solve() {
     direct_solver.solve(kkt_solution);
 
     for (unsigned int i = 0; i < n_dofs; ++i) {
-      solution(i) = kkt_solution(i);
+      solution(i) += kkt_solution(i);
     }
     constraints.distribute(solution);
     for (std::size_t pair = 0; pair < n_pairs; ++pair) {
-      dual[pair] = is_active[pair] ? kkt_solution(n_dofs + pair) : 0.0;
+      dual[pair] = is_active[pair] ? dual[pair] + kkt_solution(n_dofs + pair) : 0.0;
     }
 
-    // Equilibrium residual of the solved saddle-point system.
-    dealii::Vector<double> residual(n_kkt);
-    kkt_matrix.vmult(residual, kkt_solution);
-    residual -= kkt_rhs;
+    // Equilibrium residual of the updated state,
+    // f - K u - B_n^T t - B_t^T lambda (the multiplier rows are satisfied by
+    // construction).
+    dealii::Vector<double> residual(external_force);
+    stiffness_matrix.vmult(stiffness_times_solution, solution);
+    residual -= stiffness_times_solution;
+    for (std::size_t pair = 0; pair < n_pairs; ++pair) {
+      if (!is_active[pair]) {
+        continue;
+      }
+      for (const ContactEntry &entry : pairs[pair].entries) {
+        residual(entry.dof) -= dual[pair] * entry.weight;
+      }
+      for (const TangentialEntry &entry : pairs[pair].tangential_entries) {
+        residual(entry.dof) -= friction_force[pair][entry.tangent] * entry.weight;
+      }
+    }
     force_imbalance_ = residual.linfty_norm();
   };
 
@@ -742,7 +971,13 @@ template <int dim> void ContactMechanics<dim>::solve() {
         new_active[pair] =
             pair_free[pair] && (dual[pair] - penalty * gap > 0.0) ? 1 : 0;
       }
-      if (new_active == is_active) {
+      const bool friction_converged = friction > 0.0 ? update_friction() : true;
+      // The Newton increment must also be small: with the sets stable it
+      // vanishes at the solution.
+      const double increment = kkt_solution.linfty_norm();
+      const double increment_tolerance = 1e-9 * std::max(1.0, solution.linfty_norm());
+      const bool increment_converged = increment <= increment_tolerance;
+      if (new_active == is_active && friction_converged && increment_converged) {
         converged = true;
         break;
       }
@@ -753,10 +988,41 @@ template <int dim> void ContactMechanics<dim>::solve() {
                                std::to_string(step) + "/" + std::to_string(load_steps) + " after " +
                                std::to_string(max_iterations) + " iterations");
     }
+    // The plastic slip of this load step is committed: friction is path
+    // dependent.
+    friction_slip = friction_slip_trial;
   }
 
   // Final contact state: gap, reaction and peak pressure.
   evaluate_gaps(gaps);
+  friction_coefficient_ = friction;
+  friction_force_ = 0.0;
+  maximum_slip_ = 0.0;
+  sticking_pairs_ = 0;
+  slipping_pairs_ = 0;
+  if (friction > 0.0) {
+    evaluate_tangential_gaps();
+    dealii::Tensor<1, dim> friction_resultant;
+    for (std::size_t pair = 0; pair < n_pairs; ++pair) {
+      if (!is_active[pair] || pairs[pair].tangential_entries.empty()) {
+        continue;
+      }
+      for (unsigned int tangent = 0; tangent < dim - 1; ++tangent) {
+        friction_resultant += friction_force[pair][tangent] * pairs[pair].tangents[tangent];
+      }
+      double slip = 0.0;
+      for (unsigned int tangent = 0; tangent < dim - 1; ++tangent) {
+        slip += friction_slip[pair][tangent] * friction_slip[pair][tangent];
+      }
+      maximum_slip_ = std::max(maximum_slip_, std::sqrt(slip));
+      if (sticking[pair]) {
+        ++sticking_pairs_;
+      } else {
+        ++slipping_pairs_;
+      }
+    }
+    friction_force_ = friction_resultant.norm();
+  }
   minimum_gap_ = std::numeric_limits<double>::infinity();
   if (two_body) {
     for (const double gap : gaps) {
@@ -778,6 +1044,10 @@ template <int dim> void ContactMechanics<dim>::solve() {
     }
     for (const ContactEntry &entry : pairs[pair].entries) {
       resultants[entry.material][entry.component] -= dual[pair] * entry.weight;
+    }
+    for (const TangentialEntry &entry : pairs[pair].tangential_entries) {
+      resultants[entry.material][entry.component] -=
+          friction_force[pair][entry.tangent] * entry.weight;
     }
   }
   for (const auto &[material, resultant] : resultants) {

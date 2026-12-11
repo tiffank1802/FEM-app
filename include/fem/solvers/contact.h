@@ -71,15 +71,37 @@ namespace fem {
 ///   `load_steps` (traction increments, default 1), `contact_tolerance` (gaps
 ///   within this absolute tolerance in mm count as zero in the active-set
 ///   criterion, default `1e-6`), `max_iterations` (active-set iterations per
-///   load step, default 50) and `slave_material` (two-body mode: material id
-///   of the slave surface).
+///   load step, default 50, or 500 when `friction` is active), `slave_material`
+///   (two-body mode: material id of the slave surface), `friction` (Coulomb
+///   friction coefficient mu, default 0 = frictionless) and `friction_penalty`
+///   (tangential penalty stiffness in MPa/mm, default `penalty`).
+///
+/// Coulomb friction is a penalty regularisation of the tangential contact
+/// law, consistent with the normal active set: the normal contact stays an
+/// exact primal-dual active set, while every contacting support point carries
+/// a tangential multiplier vector `lambda_t` (in the tangent plane of the
+/// contact normal) that is updated by a radial return mapping,
+///   `trial = k_t * (g_t - gamma)`,
+///   `lambda_t = trial` while `|trial| <= mu * t` (stick),
+///   `lambda_t = mu * t * trial / |trial|`, `gamma += (|trial| - mu t) / k_t
+///   * trial / |trial|` otherwise (slip),
+/// with `g_t` the tangential gap, `gamma` the accumulated plastic slip,
+/// `k_t` the tangential penalty and `t` the normal contact force. The
+/// tangential tangent of the saddle-point system is the elastic penalty for
+/// sticking points and the consistent tangent of the return mapping for
+/// slipping ones, so the iteration stays well posed. The slip is carried
+/// across load steps: the stick/slip state is path dependent, and it is
+/// exposed through sticking_pairs()/slipping_pairs().
 ///
 /// Mesh coordinates are assumed to be in millimetres, matching the fixture
 /// unit (`MeshMeta::unit == "mm"`). In 2d the model is plane strain.
 ///
-/// Frictionless contact transmits no tangential stiffness, so the tangential
-/// rigid-body modes of each free body must be constrained by the boundary
-/// conditions (`fixed-x` / `fixed-y` / `fixed-z` planes).
+/// Without friction, contact transmits no tangential stiffness, so the
+/// tangential rigid-body modes of each free body must be constrained by the
+/// boundary conditions (`fixed-x` / `fixed-y` / `fixed-z` planes). Coulomb
+/// friction restrains those modes while the interface sticks; once it slips,
+/// the same boundary conditions are needed again (or other sticking contact
+/// points).
 ///
 /// The written VTU contains the displacement, the von Mises stress and the
 /// contact pressure (a scalar field at the contact support points, zero
@@ -122,6 +144,26 @@ public:
   /// Largest residual of the last solved saddle-point system (N or N/mm).
   double force_imbalance() const noexcept { return force_imbalance_; }
 
+  /// Coulomb friction coefficient of the last run() (0 when frictionless).
+  double friction_coefficient() const noexcept { return friction_coefficient_; }
+
+  /// Magnitude of the total tangential (friction) force transmitted through
+  /// the contact after the last run() (N/mm in 2d, N in 3d); 0 without
+  /// friction.
+  double friction_force() const noexcept { return friction_force_; }
+
+  /// Number of contacting support points in the stick state after the last
+  /// run().
+  unsigned int sticking_pairs() const noexcept { return sticking_pairs_; }
+
+  /// Number of contacting support points in the slip state after the last
+  /// run().
+  unsigned int slipping_pairs() const noexcept { return slipping_pairs_; }
+
+  /// Largest tangential slip (mm) at any contact point after the last run();
+  /// ~0 in stick, positive where the Coulomb cone is active.
+  double maximum_slip() const noexcept { return maximum_slip_; }
+
   /// Material id of the slave contact surface (0 before run()).
   unsigned int slave_material() const noexcept { return slave_material_; }
 
@@ -140,6 +182,11 @@ private:
   double contact_force_ = 0.0;
   double maximum_contact_pressure_ = 0.0;
   double force_imbalance_ = 0.0;
+  double friction_coefficient_ = 0.0;
+  double friction_force_ = 0.0;
+  unsigned int sticking_pairs_ = 0;
+  unsigned int slipping_pairs_ = 0;
+  double maximum_slip_ = 0.0;
   std::map<unsigned int, std::array<double, dim>> contact_resultants_;
   std::atomic<bool> cancelled_{false};
 };

@@ -86,6 +86,7 @@ deal.II building blocks: `step-8` (`FESystem`, elasticity), `step-17/18`
 | STR-ANA-02 | analytical | Thick cylinder (Lame) under internal pressure, quarter annulus with symmetry | strain energy vs closed-form Lame energy | observed order 2 within 0.15 (P1), quad and simplex | `tests/verification/structural/verify_linear_elasticity.cc` + `reference/lame_*.csv` |
 | STR-PATCH-01 | analytical | Constant-strain tension patch test on `fixtures/2d/square.msh` | strain energy vs exact linear solution | rel <= 1e-10 (solver precision) | `tests/verification/structural/verify_linear_elasticity.cc` + `reference/tension_patch.csv` |
 | STR-ANA-03 | analytical | Infinite plate with circular hole (Kirsch) | max hoop stress concentration | rel <= 3% on sufficiently large domain; mesh-convergence shown | `tests/structural/test_plate_hole.cc` |
+| STR-ANA-04 | analytical | Coulomb friction: 2d block on a rigid plane, F < mu N sticks (friction = F) and F > mu N slips (friction <= mu N); two-body friction action-reaction | transmitted friction force, slip | stick: friction = F (rel <= 1%); slip: friction in [0.9, 1.0] mu N and slip > 10x the stick slip | `tests/test_contact_friction.cc` (CTest `solvers.contact_friction`) |
 | STR-MMS-01 | mms | Manufactured displacement on unit square/cube | `L2` displacement, `H1` stress/displacement | observed order >= p for `L2`, >= p-1 for `H1` (p = FE degree), over 3 refinements | `tests/verification/structural/verify_mms_elasticity.cc` + `reference/mms_elasticity_*.csv` (CTest `structural.mms_elasticity_*`) |
 | STR-BEN-01 | benchmark | NAFEMS LE1/LE10-style linear elastic benchmark (or equivalent published case) | displacement/stress at probe points | rel <= 5% or within published band | `tests/reference/structural/` + report |
 | STR-XC-01 | cross-code | Same cantilever/plate-hole in CalculiX or Code_Aster | displacement/stress field | rel <= 5% with documented mesh/model | manual record in `docs/verification.md` appendix |
@@ -103,7 +104,11 @@ component-wise Dirichlet conditions (`fixed-x`/`fixed-y`) added to
 `LinearElasticity` for symmetry planes. STR-MMS-01 drives the solver through
 the manufactured body force (`source`) and expression-valued Dirichlet data
 (`displacement=<expression>`) and checks the P1 orders `L2 ~ 2`, `H1 ~ 1`
-on quad and simplex meshes.
+on quad and simplex meshes. STR-ANA-04 covers Coulomb friction in the contact
+backend (`friction` solver parameter): a block on a rigid plane sticks while
+the tangential load stays below `mu N` (the transmitted friction force equals
+the load) and slips at the Coulomb cone beyond it, and a two-body case checks
+that the friction resultants on the two bodies are equal and opposite.
 
 ### 5.2 Modal (`modal`)
 
