@@ -34,22 +34,25 @@ SolidCraft's plugin runtime executes **WebAssembly components** against
   `ui-provider` (`describe`, `on-event`, `on-enter`, `on-exit`).
 - A plugin may call **exact command ids** listed in its manifest. There are no
   wildcards. Commands that reach past the open design belong to groups
-  (`file`, `doc`, `app`, `plugin`); each group is refused unless the manifest
-  requests it *and* the user grants it.
+  (`file`, `doc`, `app`, `plugin`, `fem`); each group is refused unless the
+  manifest requests it *and* the user grants it.
 - File access is only through approved folder grants. `files.read-file` and
   `files.write-file` take a grant name and a path inside it; command paths may
   use `grant:<name>/<path>`, which the host resolves to the approved folder.
 - **No WASI, sockets, HTTP or process API is linked.** A plugin cannot start a
-  program, open a socket or read the clock without a permission.
+  program, open a socket or read the clock without a permission; it can only
+  ask a host command, one its manifest lists and the user's groups allow.
 - One successful call is one undo step; a refused host call, trap or exhausted
   budget discards the whole transaction, including files staged for writing.
 
 The `fem-modules` package ([`solidcraft-plugin/fem-modules`](../solidcraft-plugin/fem-modules))
 declares the capabilities `commands@0.2`, `ui@0.1` and `storage@0.1`, the
-command group `file`, one folder grant `fem-studies` (read and write), and the
-app commands `file.export_step` plus the design storage's `storage.get`,
-`storage.set` and `storage.patch` (they act on the open design and need no
-command group). Its entries are placed on the Model tab in the workbench's
+command groups `file` and `fem`, one folder grant `fem-studies` (read and
+write), and the app commands `file.export_step`, the design storage's
+`storage.get`, `storage.set` and `storage.patch` (they act on the open design
+and need no command group), and `fem.sidecar_start`, `fem.sidecar_stop` and
+`fem.sidecar_status` (the native sidecar process commands of this FEM build).
+Its entries are placed on the Model tab in the workbench's
 own category groups - **Structures**, **Thermal**, **Fluids**,
 **Electromagnetics**, **Acoustics**, **Multiphysics**, **Optimization** - plus
 `create-study`, the panel's single action, which takes a `module` and runs it.
@@ -152,8 +155,33 @@ The solver is a native program, not a plugin:
 
 Because the sidecar is a separate program, it can be started however the user
 prefers: by hand, by a job scheduler (Slurm, PBS), or by a per-user service
-(launchd on macOS, systemd on Linux, Task Scheduler on Windows). None of that
-touches SolidCraft.
+(launchd on macOS, systemd on Linux, Task Scheduler on Windows) - and, in this
+FEM build of SolidCraft, from the app itself.
+
+### Starting the sidecar from SolidCraft
+
+This FEM fork registers three native engine commands, in the `fem` command
+group; they are in the MCP catalog and in `solidcraft-cli commands` as
+`fem.sidecar_*`:
+
+| Command | Parameters | Effect |
+|---|---|---|
+| `fem.sidecar_start` | `command` (shell command line) or `script` (executable path), exactly one; `cwd?`; `port?` | spawns the process, keeps its handle, answers `already-running` to a second start, returns `{status, running, started, pid, command, cwd, port, log, started_ms}` |
+| `fem.sidecar_stop` | none | SIGTERM, then SIGKILL after 3 s; the child this process started, or the pid in the state file; returns `{status, running, stopped, pid, exit_code?, signal?, forced?}` |
+| `fem.sidecar_status` | none | `running`, `exited` or `stopped` with pid, command, working directory, port, log file and start time |
+
+The child's output goes to `sidecar.log` in the state folder
+(`FEM_SIDECAR_STATE_DIR`, default a `solidcraft-fem-sidecar` folder in the
+user's temporary directory); the pid file `sidecar.json` beside it lets a
+later SolidCraft process see and stop the sidecar it did not spawn. The port,
+when given, is exported as `FEM_SIDECAR_PORT`. The plugin's Solver tab runs
+them; a plugin alone cannot, since its sandbox links no process API.
+
+They supervise one process, not a container: `scripts/sidecar-daemon.sh start`
+ensures a container and exits, so the command reports it as exited once the
+shell is done. Use a foreground command (`scripts/sidecar-daemon.sh supervise`,
+or the sidecar binary itself) to track it, or use the daemon script and check
+the container with `scripts/sidecar-daemon.sh status`.
 
 ### Solver backends
 

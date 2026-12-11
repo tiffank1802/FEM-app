@@ -41,6 +41,7 @@ use crate::report;
 use crate::result::ResultSummary;
 use crate::state::{self, WorkspaceState};
 use crate::GRANT;
+use crate::{SIDECAR_START, SIDECAR_STATUS, SIDECAR_STOP};
 
 const UI_VERSION: u32 = 1;
 const PANEL_ID: &str = "fem-simulation";
@@ -51,6 +52,7 @@ const MATERIALS_PANEL: &str = "fem-materials";
 const STUDY_PANEL: &str = "fem-study";
 const RESULTS_PANEL: &str = "fem-results";
 const MESSAGES_PANEL: &str = "fem-messages";
+const SOLVER_PANEL: &str = "fem-solver";
 /// The workspace id; the host shows it as `plugin:fem-modules/<id>`.
 pub const WORKSPACE_ID: &str = "simulation";
 const WORKSPACE_NAME: &str = "Simulation";
@@ -311,6 +313,15 @@ const MATERIALS_FIELDS: &[FieldSpec] = &[FieldSpec {
     choices: &[],
     on_change: Some(LIST_MATERIALS),
 }];
+
+/// The Solver panel's read-only view of the sidecar process: the native
+/// commands' reply, filled by `show_sidecar_reply`.
+const SOLVER_FIELDS: &[FieldSpec] = &[
+    FieldSpec { key: "status", label: "Status", kind: FIELD_TEXT, choices: &[], on_change: None },
+    FieldSpec { key: "pid", label: "PID", kind: FIELD_TEXT, choices: &[], on_change: None },
+    FieldSpec { key: "command", label: "Command", kind: FIELD_TEXT, choices: &[], on_change: None },
+    FieldSpec { key: "port", label: "Port", kind: FIELD_TEXT, choices: &[], on_change: None },
+];
 
 /// The default result file: the sidecar writes `<study>.result.json` beside
 /// the study, and the Study form starts from `static-structural`.
@@ -731,6 +742,21 @@ fn results_layout() -> Vec<u8> {
     })
 }
 
+/// Solver (right): the sidecar process, its status and the actions on it.
+fn solver_layout() -> Vec<u8> {
+    Nodes::new().root(|nodes| {
+        let heading = nodes.text("FEM sidecar");
+        let purpose = nodes.text(
+            "Start the sidecar from its dialog, then stop it or check it here. Start takes a command line or a script, a working directory and a port.",
+        );
+        let form = nodes.form("/solver", SOLVER_FIELDS);
+        let actions = nodes.actions(&[("Stop", SIDECAR_STOP), ("Status", SIDECAR_STATUS)]);
+        let list = nodes.item_list("/solver/messages", None);
+        let empty = nodes.empty_state("No sidecar started in this session: press Start.");
+        vec![heading, purpose, form, actions, list, empty]
+    })
+}
+
 /// Messages (bottom): what the plugin and the workspace hooks report.
 fn messages_layout() -> Vec<u8> {
     Nodes::new().root(|nodes| {
@@ -789,6 +815,7 @@ const EXTRA_PANELS: &[ExtraPanel] = &[
         zones: &[DOCK_RIGHT, DOCK_BOTTOM],
         layout: results_layout,
     },
+    ExtraPanel { id: SOLVER_PANEL, title: "Solver", zones: &[DOCK_RIGHT], layout: solver_layout },
     ExtraPanel {
         id: MESSAGES_PANEL,
         title: "Messages",
@@ -844,6 +871,10 @@ const RIBBON: &[RibbonTab] = &[
         ],
     },
     RibbonTab {
+        name: "Solver",
+        groups: &[RibbonGroup { name: "Process", entries: &[SIDECAR_START, SIDECAR_STOP, SIDECAR_STATUS] }],
+    },
+    RibbonTab {
         name: "Materials",
         groups: &[RibbonGroup {
             name: "Library",
@@ -854,7 +885,7 @@ const RIBBON: &[RibbonTab] = &[
 
 const PLACEMENTS: &[Placement] = &[
     Placement { zone: DOCK_LEFT, panels: &[MODULES_PANEL, MATERIALS_PANEL] },
-    Placement { zone: DOCK_RIGHT, panels: &[STUDY_PANEL, RESULTS_PANEL] },
+    Placement { zone: DOCK_RIGHT, panels: &[STUDY_PANEL, SOLVER_PANEL, RESULTS_PANEL] },
     Placement { zone: DOCK_BOTTOM, panels: &[MESSAGES_PANEL] },
 ];
 
@@ -1037,6 +1068,18 @@ pub fn workspace_enter(workspace: &str) -> Result<String, PluginError> {
     // The Materials panel: the search kept in the state, and the list it
     // filters, so a row click later maps to the same row.
     show_materials(&saved.material_search, &materials::matching(&saved.material_search))?;
+    // The Solver panel starts empty: the sidecar commands fill it when run.
+    host::ui_clear_data(SOLVER_PANEL)?;
+    host::ui_set_data(
+        SOLVER_PANEL,
+        &[
+            host::Datum::text("/solver/status", "not checked"),
+            host::Datum::text("/solver/pid", ""),
+            host::Datum::text("/solver/command", ""),
+            host::Datum::text("/solver/port", ""),
+            host::Datum::text("/solver/messages/0/label", "Press Status to check the FEM sidecar, or Start to run it."),
+        ],
+    )?;
     host::ui_set_data(
         MESSAGES_PANEL,
         &[
@@ -1051,7 +1094,7 @@ pub fn workspace_enter(workspace: &str) -> Result<String, PluginError> {
             ),
             host::Datum::text(
                 "/messages/3/label",
-                "The FEM sidecar solves them; the plugin never starts it.",
+                "The FEM sidecar solves them; the Solver tab starts and stops it through SolidCraft's native fem commands.",
             ),
         ],
     )?;
@@ -1077,7 +1120,109 @@ pub fn workspace_exit(workspace: &str) -> Result<String, PluginError> {
     )?;
     host::ui_clear_data(RESULTS_PANEL)?;
     host::ui_set_data(RESULTS_PANEL, &[host::Datum::number("/solve/progress", 0.0)])?;
+    host::ui_clear_data(SOLVER_PANEL)?;
     Ok(format!("{{\"workspace\":{},\"exited\":true}}", json::quoted(workspace)))
+}
+
+/// Start the sidecar through the native `fem.sidecar_start` command. The
+/// dialog supplies the command line or script, the working directory and the
+/// port; the reply fills the Solver panel.
+pub fn sidecar_start(params: &json::Json) -> Result<String, PluginError> {
+    let command = crate::string_param(params, "command")?.unwrap_or_default();
+    let script = crate::string_param(params, "script")?.unwrap_or_default();
+    let cwd = crate::string_param(params, "cwd")?.unwrap_or_default();
+    let port = crate::number_param(params, "port")?;
+    let mut args = String::from("{");
+    let mut separator = "";
+    push_member(&mut args, &mut separator, "command", &command);
+    push_member(&mut args, &mut separator, "script", &script);
+    push_member(&mut args, &mut separator, "cwd", &cwd);
+    if let Some(port) = port.filter(|port| *port >= 1.0) {
+        args.push_str(separator);
+        args.push_str("\"port\":");
+        args.push_str(&format!("{}", port as i64));
+    }
+    args.push('}');
+    let reply = host::commands_run("fem.sidecar_start", &args)?;
+    show_sidecar_reply(&reply)
+}
+
+/// Stop the sidecar through the native `fem.sidecar_stop` command.
+pub fn sidecar_stop() -> Result<String, PluginError> {
+    let reply = host::commands_run("fem.sidecar_stop", "{}")?;
+    show_sidecar_reply(&reply)
+}
+
+/// Check the sidecar through the native `fem.sidecar_status` command.
+pub fn sidecar_status() -> Result<String, PluginError> {
+    let reply = host::commands_run("fem.sidecar_status", "{}")?;
+    show_sidecar_reply(&reply)
+}
+
+/// Append `"key": "value"` to a JSON object being built, unless the value is empty.
+fn push_member(out: &mut String, separator: &mut &str, key: &str, value: &str) {
+    if value.is_empty() {
+        return;
+    }
+    out.push_str(separator);
+    out.push_str(&json::quoted(key));
+    out.push(':');
+    out.push_str(&json::quoted(value));
+    *separator = ",";
+}
+
+/// One scalar of a native command's JSON reply, as text.
+fn scalar_text(value: Option<&json::Json>) -> String {
+    match value {
+        Some(json::Json::String(text)) => text.clone(),
+        Some(json::Json::Number(number)) => format!("{}", *number as i64),
+        Some(json::Json::Bool(flag)) => format!("{flag}"),
+        _ => String::new(),
+    }
+}
+
+/// Fill the Solver and Messages panels from a native sidecar command's reply,
+/// and return the reply unchanged to the caller.
+fn show_sidecar_reply(reply: &str) -> Result<String, PluginError> {
+    let parsed = json::parse(reply)
+        .map_err(|reason| PluginError::invalid_input("reply", format!("the FEM sidecar command answered invalid JSON: {reason}")))?;
+    let status = scalar_text(parsed.get("status"));
+    let pid = scalar_text(parsed.get("pid"));
+    let command = scalar_text(parsed.get("command"));
+    let port = scalar_text(parsed.get("port"));
+    let mut messages: Vec<String> = Vec::new();
+    messages.push(format!("Status: {status}."));
+    if !pid.is_empty() {
+        messages.push(format!("PID: {pid}."));
+    }
+    if !command.is_empty() {
+        messages.push(format!("Command: {command}."));
+    }
+    let exit = scalar_text(parsed.get("exit_code"));
+    if !exit.is_empty() {
+        messages.push(format!("Exit code: {exit}."));
+    }
+    let log = scalar_text(parsed.get("log"));
+    if !log.is_empty() {
+        messages.push(format!("Log file: {log}."));
+    }
+    if matches!(status.as_str(), "running" | "already-running") {
+        messages.push(String::from("The sidecar's output goes to its log file, never to SolidCraft."));
+    }
+
+    host::ui_clear_data(SOLVER_PANEL)?;
+    let mut data = vec![
+        host::Datum::text("/solver/status", &status),
+        host::Datum::text("/solver/pid", &pid),
+        host::Datum::text("/solver/command", &command),
+        host::Datum::text("/solver/port", &port),
+    ];
+    for (index, message) in messages.iter().enumerate() {
+        data.push(host::Datum::text(format!("/solver/messages/{index}/label"), message));
+    }
+    host::ui_set_data(SOLVER_PANEL, &data)?;
+    host::ui_set_data(MESSAGES_PANEL, &[host::Datum::text("/messages/0/label", format!("FEM sidecar: {status}."))])?;
+    Ok(String::from(reply))
 }
 
 /// Read the sidecar's result document and fill the Results panel.

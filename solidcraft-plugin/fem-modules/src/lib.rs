@@ -47,6 +47,12 @@ const WORKSPACE_EXIT: &str = "workspace-exit";
 const REFRESH_RESULTS: &str = "refresh-results";
 const CREATE_REPORT: &str = "create-report";
 
+/// The Solver tab's entries: they run SolidCraft's native FEM sidecar process
+/// commands (`fem.sidecar_start`, `fem.sidecar_stop`, `fem.sidecar_status`).
+const SIDECAR_START: &str = "sidecar-start";
+const SIDECAR_STOP: &str = "sidecar-stop";
+const SIDECAR_STATUS: &str = "sidecar-status";
+
 /// The material library entries: `materials` filters the embedded library
 /// (and keeps the search), `use-material` fills the Study form from it.
 const LIST_MATERIALS: &str = "materials";
@@ -167,6 +173,14 @@ fn string_param(params: &json::Json, key: &str) -> Result<Option<String>, Plugin
                 }
             })
             .ok_or_else(|| PluginError::invalid_input(key, "must be text (put it in quotes)")),
+    }
+}
+
+/// A number parameter: `None` when absent, the number when given.
+pub(crate) fn number_param(params: &json::Json, key: &str) -> Result<Option<f64>, PluginError> {
+    match params.get(key) {
+        None => Ok(None),
+        Some(value) => value.as_number().map(Some).ok_or_else(|| PluginError::invalid_input(key, "must be a number")),
     }
 }
 
@@ -302,6 +316,9 @@ fn run(entry: &str, params_text: &str) -> Result<String, PluginError> {
 
     // The workspace entries update panels only; they never resolve a module.
     match entry {
+        SIDECAR_START => return ui::sidecar_start(&params),
+        SIDECAR_STOP => return ui::sidecar_stop(),
+        SIDECAR_STATUS => return ui::sidecar_status(),
         WORKSPACE_ENTER => return ui::workspace_enter(&workspace_param(&params)?),
         WORKSPACE_EXIT => return ui::workspace_exit(&workspace_param(&params)?),
         REFRESH_RESULTS => return ui::refresh_results(&result_path_param(&params)?),

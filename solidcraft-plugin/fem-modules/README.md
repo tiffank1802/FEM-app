@@ -10,8 +10,8 @@ the native FEM sidecar, never in the plugin (see
 
 It also declares a host-drawn **Simulation** panel (`ui@0.1`) and a **Simulation**
 workspace that sits beside SolidCraft's Design, Render and Sheet workspaces.
-The workspace places five plugin panels - Modules and Materials (left), Study
-and Results (right) and Messages (bottom) - keeps the host's Browser and
+The workspace places six plugin panels - Modules and Materials (left), Study,
+Solver and Results (right) and Messages (bottom) - keeps the host's Browser and
 History, and adds its own ribbon. The plugin ships no UI code; it only
 describes the UI as data, and enter/exit hooks fill the panels through
 `ui.set-data`.
@@ -85,15 +85,31 @@ Two entries serve the material library:
   `material` (library name, or a Materials row click) and an optional `module`
   (the study module whose property card is written, default: the selected one).
 
+Three entries run the FEM sidecar process through SolidCraft's native commands
+(the Solver tab; SolidCraft must be the FEM build, which registers them):
+
+- `sidecar-start` runs `fem.sidecar_start`: it takes an optional `command`
+  (shell command line) or `script` (executable path), an optional `cwd` and an
+  optional `port`, starts the process and keeps its handle. A second start
+  while one runs answers `already-running`. Its reply fills the Solver panel.
+- `sidecar-stop` runs `fem.sidecar_stop`: it asks the process to exit (SIGTERM,
+  then SIGKILL after 3 s), whether this SolidCraft started it or a pid file
+  from an earlier one names it.
+- `sidecar-status` runs `fem.sidecar_status`: it reports `running`, `exited`
+  or `stopped` with the pid, command, working directory, port and log file.
+
+The plugin's sandbox still links no process API: it asks the host command,
+which the user's install approved under the `fem` command group.
+
 Three read-only entries serve the workspace:
 
 - `workspace-enter` fills the workspace panels (module list, study form,
-  results view, messages) from the state saved in the design, when there is
-  one. The Results panel points at the last queued study's result file when
-  the state names one. The host runs it on entering the workspace with
-  `{"workspace": "simulation"}`; a ribbon or panel button may run it too. It is
-  a read entry: it reads the plugin's data with `storage.get` and never writes
-  it.
+  solver view, results view, messages) from the state saved in the design,
+  when there is one. The Results panel points at the last queued study's
+  result file when the state names one. The host runs it on entering the
+  workspace with `{"workspace": "simulation"}`; a ribbon or panel button may
+  run it too. It is a read entry: it reads the plugin's data with
+  `storage.get` and never writes it.
 - `workspace-exit` notes the exit and resets the results progress. The host
   runs it on leaving.
 - `refresh-results` reads `<study>.result.json` from the granted folder and
@@ -113,7 +129,7 @@ taken from `fem::module_catalog`: **Structures** (`static-structural`, `modal`),
 **Multiphysics** and **Optimization**. `create-study` is not in a group: it
 keeps its own button.
 
-The Simulation workspace has its own ribbon, three tabs:
+The Simulation workspace has its own ribbon, four tabs:
 
 | Tab | Groups |
 |---|---|
@@ -121,6 +137,7 @@ The Simulation workspace has its own ribbon, three tabs:
 | More physics | Electromagnetics, Acoustics, Multiphysics, Optimization |
 | Study | Study (`create-study`), Results (`refresh-results`, `create-report`), Workspace (`workspace-enter`, `workspace-exit`) |
 | Materials | Library (`materials`, `use-material`) |
+| Solver | Process (`sidecar-start`, `sidecar-stop`, `sidecar-status`) |
 
 A ribbon name refers to a declared command entry, never to a new command.
 
@@ -181,7 +198,7 @@ The manifest also declares one workspace in `runtime.ui.workspaces`, and
 | Id, name | `simulation`, "Simulation" (shown as `plugin:fem-modules/simulation`) |
 | Icon | `iso_analysis`, from the app's icon registry |
 | Applies to | `part` |
-| Panels | left: Modules (`fem-modules`), Materials (`fem-materials`); right: Study (`fem-study`), Results (`fem-results`); bottom: Messages (`fem-messages`) |
+| Panels | left: Modules (`fem-modules`), Materials (`fem-materials`); right: Study (`fem-study`), Solver (`fem-solver`), Results (`fem-results`); bottom: Messages (`fem-messages`) |
 | Host panels kept | `browser`, `history` (the 3D viewport is host-owned and not a dock panel) |
 | Hooks | `on_enter`: `workspace-enter`; `on_exit`: `workspace-exit` |
 
@@ -207,6 +224,9 @@ messages. The panels bind to that data:
   backend, status, iterations and error), a `progress` on `/solve/progress`, an
   `item-list` on `/results/outputs`, **Refresh results** and **Create report**
   actions and an empty state.
+- **Solver**: a read-only form on `/solver` (status, pid, command, port), the
+  **Stop** and **Status** actions, an `item-list` on `/solver/messages` and an
+  empty state. The entries fill it from the native sidecar command's reply.
 - **Messages**: an `item-list` on `/messages`, a reload action and an empty
   state.
 
@@ -367,15 +387,19 @@ The manifest asks for the minimum this needs:
 
 - capabilities `commands@0.2` (the WIT command world), `ui@0.1` (the panels and
   the workspace) and `storage@0.1` (the workspace state kept in the design);
-- command group `file`, for `file.export_step`;
-- the commands it calls: `file.export_step` and the design storage's
+- command groups `file`, for `file.export_step`, and `fem`, for the sidecar
+  process commands;
+- the commands it calls: `file.export_step`, the design storage's
   `storage.get`, `storage.set` and `storage.patch` (they need no command group:
-  they act on the open design alone);
+  they act on the open design alone), and `fem.sidecar_start`,
+  `fem.sidecar_stop` and `fem.sidecar_status`;
 - one folder grant, `fem-studies`, read and write.
 
-The user approves the folder and the group at install. The sandbox links no
+The user approves the folder and the groups at install. The sandbox links no
 WASI, sockets, HTTP or process API: the plugin cannot start the solver, read
-other folders or reach the network.
+other folders or reach the network. The solver process is the host's: the
+plugin asks SolidCraft's native `fem.sidecar_*` commands and the user approved
+that in the `fem` group.
 
 ## Build
 
@@ -411,7 +435,7 @@ solidcraft-cli plugin check fem-modules
 solidcraft-cli plugin test fem-modules
 ```
 
-SolidCraft CLI 0.57.0, on this package:
+SolidCraft CLI of the FEM build (0.60.2), on this package:
 
 ```text
 $ solidcraft-cli plugin check fem-modules
@@ -420,8 +444,8 @@ entry   fem-modules.static-structural (command; fields: boundary_conditions, mat
 ... (one line per entry, including create-study with module and the study
      fields, materials with search, use-material with material and module,
      workspace-enter / workspace-exit with workspace, refresh-results with
-     result_path and study_name, and create-report with study_name and
-     result_path)
+     result_path and study_name, create-report with study_name and
+     result_path, and sidecar-start with command, cwd, port and script)
 $ solidcraft-cli plugin test fem-modules
 pass  acoustics, 57 ms
 pass  cfd, 43 ms
@@ -439,6 +463,9 @@ pass  optimization, 40 ms
 pass  refresh-results, 36 ms
 pass  result-invalid (refresh-results), 37 ms
 pass  result-refresh (refresh-results), 37 ms
+pass  sidecar-start, 51 ms
+pass  sidecar-status, 51 ms
+pass  sidecar-stop, 106 ms
 pass  static-structural, 41 ms
 pass  thermal, 42 ms
 pass  use-material-fluid (use-material), 36 ms
@@ -454,7 +481,7 @@ pass  workspace-enter-roundtrip (workspace-enter), 36 ms
 pass  workspace-enter-stored (workspace-enter), 37 ms
 pass  workspace-enter, 38 ms
 pass  workspace-exit, 37 ms
-fem-modules 0.1.0: 31 passed, 0 failed, 0 skipped
+fem-modules 0.1.0: 34 passed, 0 failed, 0 skipped
 ```
 
 `plugin check` validates the manifest, permissions and the component's WIT
@@ -470,7 +497,8 @@ document and a broken one, and the report cases seed it from
 result document, then check the reply (including the written Markdown) and
 the report file. Every run converts the panel and workspace
 declarations from `describe` and compares them with the manifest. Both commands
-need the SolidCraft CLI.
+need the SolidCraft CLI of the FEM build: it registers the `fem.sidecar_*`
+commands and the `fem` command group this package declares.
 
 ## Install
 
@@ -478,7 +506,7 @@ Zip the package folder and install it from **Preferences > Plugins**, or:
 
 ```sh
 solidcraft-cli --keep-plugin-approvals exec plugin.install \
-  '{"path":"fem-modules.zip","approve":{"command_groups":["file"],"folders":[{"name":"fem-studies","path":"/path/to/studies","read":true,"write":true}]}}'
+  '{"path":"fem-modules.zip","approve":{"command_groups":["file","fem"],"folders":[{"name":"fem-studies","path":"/path/to/studies","read":true,"write":true}]}}'
 ```
 
 Then run an entry from one of the category groups on the Model tab (for
@@ -508,3 +536,12 @@ switch to the **Simulation** workspace from the workspace switcher, or call
   widget belongs to `ui_version` 2 and is not used.
 - The workspace needs design kind `part`; the switcher disables it for other
   kinds.
+- The Solver tab needs a SolidCraft build that registers the `fem.sidecar_*`
+  commands (the FEM fork); upstream SolidCraft refuses the plugin's manifest
+  because it has neither the commands nor the `fem` command group. The tab
+  tracks the process it starts by pid: a command that forks and exits (such as
+  `scripts/sidecar-daemon.sh start`, which leaves a container running) is
+  reported as exited once its shell exits. It does not probe the port; the
+  sidecar's own log file and its HTTP health endpoint say whether it answers.
+  Starting and stopping are native side effects, outside the design's undo:
+  undo does not stop a sidecar a run started.

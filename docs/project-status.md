@@ -54,8 +54,9 @@ deal.II (core) + external engines behind the backend contract
 
 ## UI and CAD
 
-- SolidCraft plugin `fem-modules`: `plugin check` clean, `plugin test` 9/9,
-  host-drawn Simulation panel, STEP export and study files.
+- SolidCraft plugin `fem-modules`: `plugin check` clean, `plugin test` 34/34,
+  host-drawn Simulation panel and workspace (its Solver tab starts and stops
+  the native FEM sidecar), STEP export and study files.
 - Workbench shell: project tree, module toolbox, schematic, contextual details,
   message log, result summary.
 - Web: `fem_ui.js` + `fem_ui.wasm`; headless Chrome smoke test and screenshot.

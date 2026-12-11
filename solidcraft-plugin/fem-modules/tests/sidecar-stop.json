@@ -1,0 +1,9 @@
+{
+  "entry": "sidecar-stop",
+  "description": "Stops the sidecar started by sidecar-start in this run.",
+  "design": "box.sc",
+  "params": {},
+  "expect": {
+    "reply": {"result": {"status": "stopped", "running": false, "stopped": true}}
+  }
+}
