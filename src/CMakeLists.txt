@@ -44,6 +44,7 @@ add_library(fem_solvers
   solvers/radiation.cc
   solvers/stokes.cc
   solvers/two_phase_flow.cc
+  solvers/vibroacoustics.cc
   solvers/vof.cc
 )
 target_link_libraries(fem_solvers fem_contracts fem_modules fem_io fem_materials)
