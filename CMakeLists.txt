@@ -394,6 +394,24 @@ if(FEM_WITH_DEALII)
           PROPERTIES LABELS "mpi" TIMEOUT 900
         )
 
+        # MPI-parallel two-phase Darcy flow on the Buckley-Leverett benchmark
+        # of the serial two-phase solver: the shock front position and the L1
+        # saturation profile error are compared with the serial result, and
+        # 1-rank vs 2-rank independence is checked. See
+        # tests/test_mpi_two_phase.cc.
+        add_executable(test_mpi_two_phase tests/test_mpi_two_phase.cc)
+        target_link_libraries(test_mpi_two_phase fem_solvers)
+        deal_ii_setup_target(test_mpi_two_phase)
+        add_test(NAME solvers.mpi_two_phase
+          COMMAND ${DEAL_II_MPIEXEC} ${DEAL_II_MPIEXEC_NUMPROC_FLAG} 2
+                  ${DEAL_II_MPIEXEC_PREFLAGS}
+                  $<TARGET_FILE:test_mpi_two_phase>
+                  ${DEAL_II_MPIEXEC_POSTFLAGS}
+        )
+        set_tests_properties(solvers.mpi_two_phase
+          PROPERTIES LABELS "mpi" TIMEOUT 900
+        )
+
         # MPI-parallel conjugate heat transfer on the regression case of the
         # serial CHT test: the mean interface temperature, the interface heat
         # flow and the temperature DoF norm are compared with the serial
