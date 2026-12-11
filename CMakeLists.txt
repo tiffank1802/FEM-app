@@ -720,6 +720,18 @@ if(FEM_WITH_DEALII)
         PROPERTIES LABELS "multiphysics" TIMEOUT 900
       )
 
+      # Pseudo-2D (Newman) lithium-ion battery cell: Nernst equilibrium
+      # voltage, potentiostatic current direction, galvanostatic discharge at
+      # two C-rates with lithium and salt balances, plus input validation.
+      # See tests/test_battery_cell.cc.
+      add_executable(test_battery_cell tests/test_battery_cell.cc)
+      target_link_libraries(test_battery_cell fem_solvers)
+      deal_ii_setup_target(test_battery_cell)
+      add_test(NAME solvers.battery_cell COMMAND test_battery_cell)
+      set_tests_properties(solvers.battery_cell
+        PROPERTIES LABELS "multiphysics" TIMEOUT 900
+      )
+
       # Slotless permanent-magnet machine cross-section: the Maxwell-stress
       # torque over a rotor-angle sweep (periodicity, sign change, mean) against
       # the analytical slotless model, and the stator temperature rise against
