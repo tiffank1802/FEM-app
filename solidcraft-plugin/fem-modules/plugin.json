@@ -231,6 +231,20 @@
             "result_path": {"type": "string", "title": "Result file", "default": "", "description": "Result document to read, relative to the granted folder. Leave empty to read <study_name>.result.json."}
           }
         }
+      },
+      {
+        "name": "create-report",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "title": "Create report",
+          "description": "Reads the stored study state and the result document, then writes <study>.report.md into the granted folder: the study setup, the solver outcome and a short interpretation.",
+          "x-solidcraft-field-order": "declared",
+          "properties": {
+            "study_name": {"type": "string", "title": "Study name", "default": "", "description": "Study to report on: reads <study_name>.result.json and writes <study_name>.report.md. Leave empty to use the study saved in the workspace state."},
+            "result_path": {"type": "string", "title": "Result file", "default": "", "description": "Result document to include, relative to the granted folder. Leave empty to read <study_name>.result.json."}
+          }
+        }
       }
     ],
     "ribbon_groups": [
@@ -412,7 +426,7 @@
                 {"key": "solver_parameters", "label": "Solver parameters", "kind": "text", "choices": [], "on_change": "create-study"}
               ]}}},
               {"widget": {"button": {"label": "Create study", "icon": null, "entry": "create-study"}}},
-              {"widget": {"toolbar": [{"label": "Refresh results", "entry": "refresh-results"}]}},
+              {"widget": {"toolbar": [{"label": "Refresh results", "entry": "refresh-results"}, {"label": "Create report", "entry": "create-report"}]}},
               {"widget": {"text": "Writes <study>.step and <study>.study.json to the granted folder."}},
               {"widget": {"empty-state": "No study created in this session yet."}}
             ]
@@ -437,7 +451,7 @@
               ]}}},
               {"widget": {"progress": "/solve/progress"}},
               {"widget": {"item-list": {"bind": "/results/outputs", "on_select": null}}},
-              {"widget": {"toolbar": [{"label": "Refresh results", "entry": "refresh-results"}]}},
+              {"widget": {"toolbar": [{"label": "Refresh results", "entry": "refresh-results"}, {"label": "Create report", "entry": "create-report"}]}},
               {"widget": {"empty-state": "No results read yet: solve a study, then refresh."}}
             ]
           }
@@ -478,7 +492,7 @@
             ]},
             {"name": "Study", "groups": [
               {"name": "Study", "entries": ["create-study"]},
-              {"name": "Results", "entries": ["refresh-results"]},
+              {"name": "Results", "entries": ["refresh-results", "create-report"]},
               {"name": "Workspace", "entries": ["workspace-enter", "workspace-exit"]}
             ]},
             {"name": "Materials", "groups": [

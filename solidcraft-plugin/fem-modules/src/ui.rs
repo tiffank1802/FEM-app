@@ -37,6 +37,7 @@ use alloc::vec::Vec;
 use crate::host::{self, PluginError};
 use crate::json;
 use crate::materials;
+use crate::report;
 use crate::result::ResultSummary;
 use crate::state::{self, WorkspaceState};
 use crate::GRANT;
@@ -101,6 +102,7 @@ const CREATE_STUDY: &str = "create-study";
 const WORKSPACE_ENTER: &str = "workspace-enter";
 const WORKSPACE_EXIT: &str = "workspace-exit";
 const REFRESH_RESULTS: &str = "refresh-results";
+const CREATE_REPORT: &str = "create-report";
 /// The material library entries.
 const LIST_MATERIALS: &str = "materials";
 const USE_MATERIAL: &str = "use-material";
@@ -699,7 +701,10 @@ fn study_layout() -> Vec<u8> {
         );
         let form = nodes.form("/study", STUDY_FIELDS);
         let create = nodes.button("Create study", CREATE_STUDY);
-        let refresh = nodes.actions(&[("Refresh results", REFRESH_RESULTS)]);
+        let refresh = nodes.actions(&[
+            ("Refresh results", REFRESH_RESULTS),
+            ("Create report", CREATE_REPORT),
+        ]);
         let convention = nodes.text("Writes <study>.step and <study>.study.json to the granted folder.");
         let empty = nodes.empty_state("No study created in this session yet.");
         vec![heading, purpose, form, create, refresh, convention, empty]
@@ -717,7 +722,10 @@ fn results_layout() -> Vec<u8> {
         let form = nodes.form("/results", RESULTS_FIELDS);
         let progress = nodes.progress("/solve/progress");
         let list = nodes.item_list("/results/outputs", None);
-        let actions = nodes.actions(&[("Refresh results", REFRESH_RESULTS)]);
+        let actions = nodes.actions(&[
+            ("Refresh results", REFRESH_RESULTS),
+            ("Create report", CREATE_REPORT),
+        ]);
         let empty = nodes.empty_state("No results read yet: solve a study, then refresh.");
         vec![heading, purpose, form, progress, list, actions, empty]
     })
@@ -831,7 +839,7 @@ const RIBBON: &[RibbonTab] = &[
         name: "Study",
         groups: &[
             RibbonGroup { name: "Study", entries: &["create-study"] },
-            RibbonGroup { name: "Results", entries: &["refresh-results"] },
+            RibbonGroup { name: "Results", entries: &["refresh-results", "create-report"] },
             RibbonGroup { name: "Workspace", entries: &["workspace-enter", "workspace-exit"] },
         ],
     },
@@ -1142,6 +1150,122 @@ fn report_problem(result_path: &str, status: &str, reason: &str) -> Result<Strin
     })?;
     note_results(&format!("Result file {result_path}: {reason}"))?;
     Ok(reply(status, result_path, None, None, &[], Some(reason)))
+}
+
+/// `create-report`: write `<study>.report.md` from the saved study state and
+/// the sidecar's result document.
+///
+/// The study fields come from the state saved in the design; the `study_name`
+/// input overrides the name. The result comes from the granted folder; the
+/// `result_path` input overrides the file. A missing result is written as
+/// "missing result" and an unreadable one as "failed": the report is written
+/// either way. It carries no timestamp, since the plugin has no clock.
+pub fn create_report(params: &json::Json) -> Result<String, PluginError> {
+    let saved = saved_state().unwrap_or_default();
+    let spec = crate::module_named(&saved.module)
+        .or_else(|| crate::module_named("static-structural"));
+    let module = if saved.module.is_empty() {
+        String::from("static-structural")
+    } else {
+        saved.module.clone()
+    };
+    let study_name = crate::string_param(params, "study_name")?
+        .or_else(|| (!saved.study_name.is_empty()).then(|| saved.study_name.clone()))
+        .unwrap_or_else(|| String::from("static-structural"));
+    let study = crate::sanitise(&study_name)?;
+    let result_path = match crate::string_param(params, "result_path")? {
+        Some(path) => crate::relative_path(&path)?,
+        None => format!("{study}.result.json"),
+    };
+    let fill = |value: &str, default: &str| -> String {
+        if value.is_empty() {
+            String::from(default)
+        } else {
+            String::from(value)
+        }
+    };
+    let mesh_path = if saved.mesh_path.is_empty() {
+        format!("{study}.msh")
+    } else {
+        saved.mesh_path.clone()
+    };
+    let material = fill(&saved.material, spec.map(|spec| spec.material).unwrap_or(""));
+    let material_properties = fill(
+        &saved.material_properties,
+        spec.map(|spec| spec.material_properties).unwrap_or(""),
+    );
+    let boundary_conditions = fill(
+        &saved.boundary_conditions,
+        spec.map(|spec| spec.boundary_conditions).unwrap_or(""),
+    );
+    let solver_parameters = fill(
+        &saved.solver_parameters,
+        spec.map(|spec| spec.solver_parameters).unwrap_or(""),
+    );
+
+    // A missing file is the report's "missing result"; an unreadable one is
+    // "failed" with the reason. Any other read error is the caller's.
+    let (summary, problem) = match host::files_read_file(GRANT, &result_path) {
+        Ok(bytes) => match parse_summary(&bytes) {
+            Ok(summary) => (Some(summary), None),
+            Err(reason) => (None, Some(reason)),
+        },
+        Err(PluginError::InvalidInput { field, reason })
+            if field == "path" && reason == "no such file" =>
+        {
+            (None, None)
+        }
+        Err(error) => return Err(error),
+    };
+    let outcome = match (&summary, &problem) {
+        (Some(summary), _) if summary.status == "done" => report::Outcome::Converged,
+        (Some(_), _) | (None, Some(_)) => report::Outcome::Failed,
+        (None, None) => report::Outcome::Missing,
+    };
+    let view = report::Report {
+        study: &study,
+        module: &module,
+        mesh_path: &mesh_path,
+        material: &material,
+        material_properties: &material_properties,
+        boundary_conditions: &boundary_conditions,
+        solver_parameters: &solver_parameters,
+        result_path: &result_path,
+        result: summary.as_ref(),
+        result_problem: problem.as_deref(),
+        outcome,
+    };
+    let content = view.render();
+    let report_file = format!("{study}.report.md");
+    host::files_write_file(GRANT, &report_file, content.as_bytes())?;
+    note_results(&format!(
+        "Report {report_file} written ({}).",
+        outcome.label()
+    ))?;
+
+    let mut out = String::from("{");
+    member(&mut out, "status", &json::quoted("written"));
+    member(&mut out, "report", &json::quoted(&report_file));
+    member(&mut out, "study", &json::quoted(&study));
+    member(&mut out, "result", &json::quoted(&result_path));
+    member(&mut out, "interpretation", &json::quoted(outcome.label()));
+    if let Some(summary) = &summary {
+        member(&mut out, "backend", &json::quoted(&summary.backend));
+        member(&mut out, "solver_status", &json::quoted(&summary.status));
+        if let Some(iterations) = summary.iterations {
+            member(&mut out, "iterations", &format!("{iterations}"));
+        }
+        member(&mut out, "outputs", &format!("{}", summary.outputs.len()));
+        if let Some(error) = &summary.error {
+            member(&mut out, "error", &json::quoted(error));
+        }
+    }
+    if let Some(problem) = &problem {
+        member(&mut out, "error", &json::quoted(problem));
+    }
+    member(&mut out, "content", &json::quoted(&content));
+    out.push('}');
+    Ok(out)
 }
 
 /// What the Results panel shows after one read.

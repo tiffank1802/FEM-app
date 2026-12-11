@@ -21,6 +21,7 @@ extern crate alloc;
 mod host;
 mod json;
 mod materials;
+mod report;
 mod result;
 mod state;
 mod study;
@@ -44,6 +45,7 @@ const CREATE_STUDY: &str = "create-study";
 const WORKSPACE_ENTER: &str = "workspace-enter";
 const WORKSPACE_EXIT: &str = "workspace-exit";
 const REFRESH_RESULTS: &str = "refresh-results";
+const CREATE_REPORT: &str = "create-report";
 
 /// The material library entries: `materials` filters the embedded library
 /// (and keeps the search), `use-material` fills the Study form from it.
@@ -303,6 +305,7 @@ fn run(entry: &str, params_text: &str) -> Result<String, PluginError> {
         WORKSPACE_ENTER => return ui::workspace_enter(&workspace_param(&params)?),
         WORKSPACE_EXIT => return ui::workspace_exit(&workspace_param(&params)?),
         REFRESH_RESULTS => return ui::refresh_results(&result_path_param(&params)?),
+        CREATE_REPORT => return ui::create_report(&params),
         LIST_MATERIALS => return ui::list_materials(&params),
         USE_MATERIAL => return ui::use_material(&params),
         _ => {}
