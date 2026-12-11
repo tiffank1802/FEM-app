@@ -338,6 +338,22 @@ velocity, pressure, divergence and outflow of `ParallelStokes` with the serial
 the velocity, pressure and velocity magnitude fields. A no-flow case exercises
 the parallel pressure gauge pin.
 
+`solvers.mpi_two_phase` (label `mpi`, `mpiexec -n 2`) covers HPC-MPI-01/02 and
+HPC-IO-01 for two-phase Darcy flow on the Buckley-Leverett benchmark of
+`tests/test_two_phase_flow.cc` (water injected on the left at pressure 1 and
+saturation 1, oil at pressure 0 on the right, no-flow top and bottom, quadratic
+relative permeabilities, unit viscosities). `ParallelTwoPhaseFlow` reads the MSH
+file on rank 0, METIS-partitions it and broadcasts the `Study`; it assembles the
+RT0/DGQ0 mixed pressure-velocity saddle point and the DGQ0 saturation transport
+as PETSc MPI matrices and solves both with MUMPS through PETSc. The CFL time
+step and the mass diagnostics are MPI reductions, and the saturation transport
+reads the neighbour cell averages from a ghosted vector. The test compares the
+shock front position (abs <= 0.25 cell width), the L1 saturation profile
+difference (<= 1e-6), the saturation integral and the injected volume
+(rel <= 1e-8) with the serial `TwoPhaseFlow` backend and with a 1-rank solve on
+`MPI_COMM_SELF`; the PVTU record and its pieces are checked for the velocity,
+pressure and saturation fields.
+
 `solvers.mpi_plasticity` (label `mpi`, `mpiexec -n 2`) covers HPC-MPI-01/02 and
 HPC-IO-01 for small-strain J2 plasticity on the uniaxial bar of
 `tests/test_plasticity.cc` (40 x 2 x 2 hexahedra of a quarter bar, symmetry
