@@ -40,7 +40,7 @@ namespace {
 constexpr dealii::types::boundary_id clamped_boundary = 0;
 constexpr dealii::types::boundary_id loaded_boundary = 1;
 
-void validate(const TopologyOptimizationParameters &parameters) {
+template <int dim> void validate(const TopologyOptimizationParameters &parameters) {
   const auto require = [](const bool condition, const std::string &message) {
     if (!condition) {
       throw std::invalid_argument("topology optimization: " + message);
@@ -79,22 +79,48 @@ void validate(const TopologyOptimizationParameters &parameters) {
   require(std::isfinite(parameters.density_min) && parameters.density_min > 0.0 &&
               parameters.density_min < parameters.volume_fraction,
           "density_min must be in (0, volume_fraction)");
+
+  if constexpr (dim == 3) {
+    require(parameters.cells_z >= 1, "cells_z must be at least 1");
+    require(std::isfinite(parameters.depth) && parameters.depth > 0.0,
+            "depth must be positive and finite");
+  }
 }
 
-} // namespace
+template <int dim>
+std::vector<unsigned int> cell_counts(const TopologyOptimizationParameters &parameters) {
+  std::vector<unsigned int> counts(dim);
+  counts[0] = parameters.cells_x;
+  counts[1] = parameters.cells_y;
+  if constexpr (dim == 3) {
+    counts[2] = parameters.cells_z;
+  }
+  return counts;
+}
 
-TopologyOptimizationResult
-run_topology_optimization(const TopologyOptimizationParameters &parameters) {
-  validate(parameters);
+template <int dim>
+dealii::Point<dim> upper_corner(const TopologyOptimizationParameters &parameters) {
+  dealii::Point<dim> corner;
+  corner[0] = parameters.length;
+  corner[1] = parameters.height;
+  if constexpr (dim == 3) {
+    corner[2] = parameters.depth;
+  }
+  return corner;
+}
 
-  constexpr int dim = 2;
+// Shared 2D/3D driver: everything from the mesh to the VTU is dimension
+// generic, so the 2D and 3D entry points only differ in `dim`.
+template <int dim>
+TopologyOptimizationResult run_impl(const TopologyOptimizationParameters &parameters) {
+  validate<dim>(parameters);
 
-  // Structured cantilever: clamped left edge (boundary 0), loaded right edge
-  // (boundary 1), free top and bottom (boundary 2).
+  // Structured cantilever: clamped left face (boundary 0), loaded right face
+  // (boundary 1), free remaining faces (boundary 2).
   dealii::Triangulation<dim> triangulation;
-  dealii::GridGenerator::subdivided_hyper_rectangle(
-      triangulation, {parameters.cells_x, parameters.cells_y}, dealii::Point<dim>(0.0, 0.0),
-      dealii::Point<dim>(parameters.length, parameters.height));
+  dealii::GridGenerator::subdivided_hyper_rectangle(triangulation, cell_counts<dim>(parameters),
+                                                    dealii::Point<dim>(),
+                                                    upper_corner<dim>(parameters));
   for (const auto &cell : triangulation.active_cell_iterators()) {
     for (const unsigned int face_index : cell->face_indices()) {
       auto face = cell->face(face_index);
@@ -187,6 +213,9 @@ run_topology_optimization(const TopologyOptimizationParameters &parameters) {
   dealii::Tensor<1, dim> traction;
   traction[0] = 0.0;
   traction[1] = -parameters.traction;
+  if constexpr (dim == 3) {
+    traction[2] = 0.0;
+  }
   for (const auto &cell : dof_handler.active_cell_iterators()) {
     for (const unsigned int face_index : cell->face_indices()) {
       const auto face = cell->face(face_index);
@@ -206,9 +235,18 @@ run_topology_optimization(const TopologyOptimizationParameters &parameters) {
   }
   const double rhs_norm = rhs.l2_norm();
 
-  // Linear-cone density filter over the element centroids.
-  const double element_size =
-      std::sqrt(parameters.length * parameters.height / (parameters.cells_x * parameters.cells_y));
+  // Linear-cone density filter over the element centroids. The element size is
+  // sqrt(area) in 2D and cbrt(volume) in 3D.
+  double domain_measure = parameters.length * parameters.height;
+  if constexpr (dim == 3) {
+    domain_measure *= parameters.depth;
+  }
+  double element_size = 0.0;
+  if constexpr (dim == 2) {
+    element_size = std::sqrt(domain_measure / n_cells);
+  } else {
+    element_size = std::cbrt(domain_measure / n_cells);
+  }
   const double filter_radius = parameters.filter_radius * element_size;
   std::vector<std::vector<std::pair<unsigned int, double>>> neighbours(n_cells);
   std::vector<double> weight_sum(n_cells, 0.0);
@@ -392,6 +430,18 @@ run_topology_optimization(const TopologyOptimizationParameters &parameters) {
   result.volume_fraction_history = std::move(volume_history);
   result.density = std::move(physical_density);
   return result;
+}
+
+} // namespace
+
+TopologyOptimizationResult
+run_topology_optimization(const TopologyOptimizationParameters &parameters) {
+  return run_impl<2>(parameters);
+}
+
+TopologyOptimizationResult
+run_topology_optimization_3d(const TopologyOptimizationParameters &parameters) {
+  return run_impl<3>(parameters);
 }
 
 } // namespace fem
