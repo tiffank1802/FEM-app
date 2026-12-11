@@ -27,6 +27,8 @@ namespace fem {
 /// (`fixed`, `fixed-x/y/z`, `traction=<value>`, `contact`) and the solver
 /// parameters (`degree`, `output`, `penalty`, `load_steps`,
 /// `contact_tolerance`, `max_iterations`, `slave_material`) are the same.
+/// Coulomb friction (`friction`) is only implemented by the serial backend
+/// and is rejected here with an explanatory error.
 ///
 /// Parallelization:
 /// - The MSH file is read serially on rank 0 and distributed with

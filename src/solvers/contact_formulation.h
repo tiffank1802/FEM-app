@@ -42,6 +42,7 @@ constexpr double default_youngs_modulus = 210000.0; // MPa
 constexpr double default_poisson_ratio = 0.3;
 constexpr double default_penalty_factor = 10.0;    // times E
 constexpr double default_contact_tolerance = 1e-6; // mm
+constexpr double default_friction = 0.0;           // Coulomb coefficient mu
 constexpr const char *domain_material = "domain";
 constexpr std::string_view material_prefix = "material_";
 constexpr std::string_view traction_prefix = "traction=";
@@ -365,9 +366,21 @@ struct ContactEntry {
   unsigned int material = 0;
 };
 
+/// One dof participating in a tangential (friction) constraint.
+struct TangentialEntry {
+  dealii::types::global_dof_index dof = 0;
+  unsigned int component = 0;
+  /// Index of the tangent direction this entry belongs to.
+  unsigned int tangent = 0;
+  /// Weight in the tangential gap `g_t = sum(weight * u_dof)`.
+  double weight = 0.0;
+  /// Subdomain the dof belongs to, for the friction resultants.
+  unsigned int material = 0;
+};
+
 /// A node-to-surface contact constraint: one slave support point against the
 /// closest point of the master surface.
-struct ContactPair {
+template <int dim> struct ContactPair {
   /// Initial normal gap at the slave point (mm, positive when separated).
   double gap0 = 0.0;
   /// Lumped area of the slave point (mm in 2d, mm^2 in 3d).
@@ -377,7 +390,38 @@ struct ContactPair {
   /// Gap operator row: entries on the slave dof and on the master support
   /// points at the projection.
   std::vector<ContactEntry> entries;
+  /// Orthonormal tangent basis of the contact normal: `dim - 1` vectors.
+  std::array<dealii::Tensor<1, dim>, dim - 1> tangents{};
+  /// Tangential gap operator rows, one block of entries per tangent direction.
+  std::vector<TangentialEntry> tangential_entries;
 };
+
+/// Orthonormal tangent basis of a unit normal: `dim - 1` vectors spanning the
+/// plane perpendicular to @p normal.
+template <int dim>
+std::array<dealii::Tensor<1, dim>, dim - 1> tangent_basis(const dealii::Tensor<1, dim> &normal) {
+  std::array<dealii::Tensor<1, dim>, dim - 1> basis;
+  if constexpr (dim == 2) {
+    basis[0][0] = -normal[1];
+    basis[0][1] = normal[0];
+  } else {
+    static_assert(dim == 3, "tangent_basis is defined for 2d and 3d");
+    // Gram-Schmidt against the coordinate axis least aligned with the normal,
+    // so the reference vector is never close to parallel.
+    unsigned int axis = 0;
+    for (unsigned int d = 1; d < dim; ++d) {
+      if (std::abs(normal[d]) < std::abs(normal[axis])) {
+        axis = d;
+      }
+    }
+    dealii::Tensor<1, dim> reference;
+    reference[axis] = 1.0;
+    basis[0] = reference - (reference * normal) * normal;
+    basis[0] /= basis[0].norm();
+    basis[1] = dealii::cross_product_3d(normal, basis[0]);
+  }
+  return basis;
+}
 
 /// Closest point on triangle (a, b, c) to p, as barycentric coordinates.
 inline std::array<double, 3> closest_barycentric_on_triangle(const dealii::Point<3> &p,
