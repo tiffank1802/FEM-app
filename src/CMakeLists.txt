@@ -48,6 +48,7 @@ add_library(fem_solvers
   solvers/plasticity.cc
   solvers/radiation.cc
   solvers/stokes.cc
+  solvers/thermoelectricity.cc
   solvers/two_phase_flow.cc
   solvers/vibroacoustics.cc
   solvers/vof.cc
