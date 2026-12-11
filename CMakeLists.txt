@@ -696,6 +696,18 @@ if(FEM_WITH_DEALII)
         PROPERTIES LABELS "multiphysics" TIMEOUT 900
       )
 
+      # Coupled piezoelectricity (displacement + electric potential): bimorph
+      # tip deflection against the bilayer formula, open-electrode voltage
+      # against the exact homogeneous solution, energy and reciprocity, plus
+      # input validation. See tests/test_piezoelectricity.cc.
+      add_executable(test_piezoelectricity tests/test_piezoelectricity.cc)
+      target_link_libraries(test_piezoelectricity fem_solvers)
+      deal_ii_setup_target(test_piezoelectricity)
+      add_test(NAME solvers.piezoelectricity COMMAND test_piezoelectricity)
+      set_tests_properties(solvers.piezoelectricity
+        PROPERTIES LABELS "multiphysics" TIMEOUT 900
+      )
+
       # Slotless permanent-magnet machine cross-section: the Maxwell-stress
       # torque over a rotor-angle sweep (periodicity, sign change, mean) against
       # the analytical slotless model, and the stator temperature rise against
