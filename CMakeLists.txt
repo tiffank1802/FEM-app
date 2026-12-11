@@ -708,6 +708,18 @@ if(FEM_WITH_DEALII)
         PROPERTIES LABELS "multiphysics" TIMEOUT 900
       )
 
+      # Coupled thermoelectricity (electric potential + temperature): open-
+      # circuit Seebeck voltage against S Delta T, Peltier/Joule temperature
+      # profile against the closed-form 1D solution, plus input validation.
+      # See tests/test_thermoelectricity.cc.
+      add_executable(test_thermoelectricity tests/test_thermoelectricity.cc)
+      target_link_libraries(test_thermoelectricity fem_solvers)
+      deal_ii_setup_target(test_thermoelectricity)
+      add_test(NAME solvers.thermoelectricity COMMAND test_thermoelectricity)
+      set_tests_properties(solvers.thermoelectricity
+        PROPERTIES LABELS "multiphysics" TIMEOUT 900
+      )
+
       # Slotless permanent-magnet machine cross-section: the Maxwell-stress
       # torque over a rotor-angle sweep (periodicity, sign change, mean) against
       # the analytical slotless model, and the stator temperature rise against
