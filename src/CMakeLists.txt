@@ -32,6 +32,7 @@ add_library(fem_solvers
   solvers/modal_analysis.cc
   solvers/motor_analysis.cc
   solvers/parallel_acoustics.cc
+  solvers/parallel_combustion.cc
   solvers/parallel_conjugate_heat_transfer.cc
   solvers/parallel_contact.cc
   solvers/parallel_elasticity.cc

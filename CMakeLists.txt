@@ -482,6 +482,28 @@ if(FEM_WITH_DEALII)
         set_tests_properties(solvers.mpi_contact
           PROPERTIES LABELS "mpi" TIMEOUT 900
         )
+
+        # MPI-parallel combustion on the two cases of the serial combustion
+        # test: 0D auto-ignition on the triangular square fixture and 1D
+        # advection of an ignition front on a quadrilateral strip. Runs with 2
+        # ranks and compares the temperature/fuel histories and bounds with the
+        # serial Combustion backend, plus 1-rank vs 2-rank independence.
+        # See tests/test_mpi_combustion.cc.
+        add_executable(test_mpi_combustion tests/test_mpi_combustion.cc)
+        target_link_libraries(test_mpi_combustion fem_solvers)
+        target_compile_definitions(test_mpi_combustion PRIVATE
+          FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+        )
+        deal_ii_setup_target(test_mpi_combustion)
+        add_test(NAME solvers.mpi_combustion
+          COMMAND ${DEAL_II_MPIEXEC} ${DEAL_II_MPIEXEC_NUMPROC_FLAG} 2
+                  ${DEAL_II_MPIEXEC_PREFLAGS}
+                  $<TARGET_FILE:test_mpi_combustion>
+                  ${DEAL_II_MPIEXEC_POSTFLAGS}
+        )
+        set_tests_properties(solvers.mpi_combustion
+          PROPERTIES LABELS "mpi" TIMEOUT 900
+        )
       endif()
 
       add_executable(test_plasticity tests/test_plasticity.cc)
