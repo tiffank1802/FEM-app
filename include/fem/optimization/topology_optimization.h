@@ -5,12 +5,13 @@
 
 namespace fem {
 
-/// Parameters of the 2D SIMP topology-optimization prototype.
+/// Parameters of the 2D/3D SIMP topology-optimization prototype.
 ///
 /// Lengths are millimetres and stresses MPa (N/mm^2), matching the linear
 /// elasticity backend. The prototype generates its own structured cantilever
-/// mesh: `cells_x` x `cells_y` cells over `length` x `height`, clamped on the
-/// left edge and loaded by a uniform downward traction on the right edge.
+/// mesh: `cells_x` x `cells_y` (x `cells_z`) cells over `length` x `height`
+/// (x `depth`), clamped on the left face and loaded by a uniform downward
+/// traction on the right face.
 struct TopologyOptimizationParameters {
   /// Young's modulus in MPa.
   double young_modulus = 210000.0;
@@ -21,19 +22,24 @@ struct TopologyOptimizationParameters {
   double volume_fraction = 0.5;
   /// SIMP penalisation exponent, at least 1 (3 is the usual choice).
   double penalty = 3.0;
-  /// Density-filter radius in multiples of the element size sqrt(area).
+  /// Density-filter radius in multiples of the element size (sqrt(area) in
+  /// 2D, cbrt(volume) in 3D).
   double filter_radius = 1.5;
   /// Number of optimality-criteria updates.
   unsigned int iterations = 50;
   /// VTU path for the final density and displacement fields.
   std::string output = "topology.vtu";
 
-  /// Mesh resolution of the cantilever.
+  /// Mesh resolution of the cantilever. `cells_z` is used by the 3D driver
+  /// only.
   unsigned int cells_x = 60;
   unsigned int cells_y = 20;
-  /// Cantilever dimensions in mm.
+  unsigned int cells_z = 10;
+  /// Cantilever dimensions in mm. `depth` is the extrusion used by the 3D
+  /// driver only.
   double length = 60.0;
   double height = 20.0;
+  double depth = 10.0;
   /// Uniform traction in MPa along -y on the right edge.
   double traction = 1.0;
 
@@ -92,5 +98,21 @@ struct TopologyOptimizationResult {
 ///         be written.
 TopologyOptimizationResult
 run_topology_optimization(const TopologyOptimizationParameters &parameters);
+
+/// Runs the same SIMP compliance-minimisation prototype for 3D linear
+/// elasticity.
+///
+/// Identical formulation, parameters and result as
+/// run_topology_optimization(), with a `FESystem(FE_Q, 3)` displacement on a
+/// structured hexahedral mesh of `cells_x` x `cells_y` x `cells_z` cells over
+/// `length` x `height` x `depth`. The element size used by the filter is
+/// `cbrt(volume per cell)`.
+///
+/// @throws std::invalid_argument for invalid parameters (including
+///         `cells_z < 1` or a non-positive `depth`).
+/// @throws std::runtime_error when the forward solve fails or the VTU cannot
+///         be written.
+TopologyOptimizationResult
+run_topology_optimization_3d(const TopologyOptimizationParameters &parameters);
 
 } // namespace fem
