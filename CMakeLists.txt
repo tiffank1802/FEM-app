@@ -645,6 +645,17 @@ if(FEM_WITH_DEALII)
         PROPERTIES LABELS "cht" TIMEOUT 600
       )
 
+      # Coupled vibroacoustics (elastic wall + acoustic cavity): first coupled
+      # frequency against the exact 1D eigencondition, interface continuity,
+      # dense fallback and input validation. See tests/test_vibroacoustics.cc.
+      add_executable(test_vibroacoustics tests/test_vibroacoustics.cc)
+      target_link_libraries(test_vibroacoustics fem_solvers)
+      deal_ii_setup_target(test_vibroacoustics)
+      add_test(NAME solvers.vibroacoustics COMMAND test_vibroacoustics)
+      set_tests_properties(solvers.vibroacoustics
+        PROPERTIES LABELS "multiphysics" TIMEOUT 900
+      )
+
       # One-step Arrhenius combustion: 0D auto-ignition against an RK4 ODE
       # reference, 1D advection of an ignition front, input validation.
       # See tests/test_combustion.cc.
