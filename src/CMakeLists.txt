@@ -30,6 +30,7 @@ add_library(fem_solvers
   solvers/magnetostatics3d.cc
   solvers/maxwell.cc
   solvers/modal_analysis.cc
+  solvers/motor_analysis.cc
   solvers/parallel_acoustics.cc
   solvers/parallel_conjugate_heat_transfer.cc
   solvers/parallel_contact.cc
