@@ -10,7 +10,8 @@ The page has since been opened in headless Chromium (Playwright, WebGL 2 via
 SwiftShader): the Slint window boots, renders at a non-zero size and logs no
 console or page errors. `scripts/test_web_ui.mjs` automates that check and, when
 the build exports its test hooks, also drives a study submission against a fake
-sidecar and reads the result back from the UI (see
+sidecar (or a real one, see [Real sidecar mode](#real-sidecar-mode)) and reads
+the result back from the UI (see
 [Headless browser test](#headless-browser-test)).
 
 ## Prerequisites
@@ -107,8 +108,10 @@ command and run `PLAYWRIGHT_CHANNEL=chrome node scripts/test_web_ui.mjs`.
 Environment overrides: `FEM_WEB_BUILD_DIR` (default `build-web/ui`),
 `FEM_WEB_ARTIFACT_DIR` (default `build-web/web-test-artifacts`),
 `FEM_WEB_BOOT_TIMEOUT_MS` (default `120000`), `FEM_WEB_SUBMIT_TIMEOUT_MS`
-(default `30000`), `CHROME_PATH`, `PLAYWRIGHT_CHANNEL`, `CDP_ENDPOINT` and
-`PYTHON` (the interpreter running the fake sidecar, default `python3`).
+(default `30000`, or `300000` in real-sidecar mode), `FEM_WEB_REAL_SIDECAR`
+(see [Real sidecar mode](#real-sidecar-mode)), `CHROME_PATH`,
+`PLAYWRIGHT_CHANNEL`, `CDP_ENDPOINT` and `PYTHON` (the interpreter running the
+fake sidecar, default `python3`).
 
 `CDP_ENDPOINT` connects to an already running Chrome instead of launching one,
 for sandboxes that forbid starting a browser process. In the Carter agent
@@ -140,9 +143,9 @@ sidecar result reaches the UI:
    (`backend: fake-elasticity`, `status: done`, `iterations: 7`, one output).
    The page gets its origin through `window.femApiBaseUrl`, injected before the
    module starts.
-2. The test selects the Results step, sets the mesh file, seeds the material
-   and solver parameters a loaded project would carry (the browser test cannot
-   type into the details panel editors) and submits.
+2. The test selects the Results step, sets the mesh file, seeds the material,
+   boundary conditions and solver parameters a loaded project would carry (the
+   browser test cannot type into the details panel editors) and submits.
 3. It waits until the `fetch` promise, `fem_remote_deliver()`,
    `slint::invoke_from_event_loop` and the posted UI update have run, then
    asserts the Results panel shows backend, status, iterations and outputs from
@@ -160,11 +163,36 @@ hooks call exactly the callbacks the widgets emit (`node-selected`,
 `mesh-path-set`, `submit-study`) and read the same `result-*` properties the
 panel renders. Only canvas hit-testing is bypassed.
 
+### Real sidecar mode
+
+Set `FEM_WEB_REAL_SIDECAR` to the base URL of a running `fem_sidecar` (with
+deal.II, for example the Docker image, with the repository mounted as `/work`)
+and the same submission scenario runs against the real solver instead of the
+fake one:
+
+```sh
+FEM_WEB_REAL_SIDECAR=http://127.0.0.1:8080 \
+  CDP_ENDPOINT=http://127.0.0.1:9222 node scripts/test_web_ui.mjs
+```
+
+The script first checks `GET <url>/api/health`; when the sidecar is not
+reachable or not healthy it prints a clear message and exits 0 (a skip), so it
+can run in CI without a solver. Otherwise it points the page at that origin,
+submits the seeded static-structural study with mesh
+`fixtures/3d/plate_from_step.msh` (resolved by the sidecar, so the file must
+exist in its working directory), and waits for the real result. It asserts the
+Results panel shows backend `dealii-elasticity`, status `done`, a positive CG
+iteration count, no error and no busy flag, and that the page logged no console
+or page errors. The real solve is slower than the fake answer, so the submit
+timeout defaults to five minutes in this mode. Screenshots are written to
+`fem-ui-real.png` and `fem-ui-real-submit-failed.png`.
+
 What remains untested in the browser:
 
 - Canvas hit-testing itself: no mouse or keyboard event reaches the widgets,
   and the painted pixels are not compared with a reference.
-- Real `fem_sidecar`/deal.II solves; the fake sidecar returns a fixed result.
+- Real `fem_sidecar`/deal.II solves unless `FEM_WEB_REAL_SIDECAR` is set: the
+  default run uses the fake sidecar and its fixed result.
 - HTTP error responses (400 for a rejected study, 404 for an unknown id) in the
   browser: the native `ui.remote_fem_service` test covers them, and the
   browser test covers the network-rejection path.
@@ -238,7 +266,7 @@ and in `fem_sidecar --help`; the sidecar uses the vendored cpp-httplib
   canvas size and the absence of console/page errors; it does not compare the
   painted pixels to a reference, and desktop-only interactions (file dialogs,
   line edit input) are not exercised. Sidecar requests are exercised against
-  the fake sidecar, not a real solve.
+  the fake sidecar unless `FEM_WEB_REAL_SIDECAR` points the test at a real one.
 - **Serve over HTTP.** Browsers refuse `file://` pages, and `fetch` from one
   needs the page on an origin: use the `python3 -m http.server` command above.
 - **The sidecar must be running.** There is no retry: a failed fetch is
