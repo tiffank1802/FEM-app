@@ -357,6 +357,25 @@ N-rank nodal displacement field (rel <= 1e-8); the PVTU record and its pieces
 are checked for the displacement, von Mises and equivalent plastic strain
 fields.
 
+`solvers.mpi_combustion` (label `mpi`, `mpiexec -n 2`) covers HPC-MPI-01/02 and
+HPC-IO-01 for the one-step Arrhenius combustion prototype on the two cases of
+`tests/test_combustion.cc`: 0D auto-ignition on the triangular square fixture
+(simplex cells) and 1D advection of an ignition front on a 20 x 2 quadrilateral
+strip (inlet/outlet/wall boundaries). `ParallelCombustion` reads the MSH file on
+rank 0, METIS-partitions it and distributes it with
+`parallel::fullydistributed::Triangulation`; the study is broadcast. Mass,
+advection-diffusion (SUPG) and the implicit backward-Euler operators are PETSc
+MPI matrices, the Dirichlet rows are eliminated during assembly, the systems
+are solved with GMRES and BoomerAMG (ILU without hypre), and all history
+maxima, norms and Picard increments are MPI reductions. The test compares the
+maximum-temperature and maximum-fuel histories with the serial `Combustion`
+backend (absolute 1e-3 K / 1e-6; observed ~1e-10 K for the ignition and ~2e-8 K
+for the front), checks the adiabatic bounds of the front (<= 805 K, > 650 K)
+and the burnout of the 0D mixture, and compares a 1-rank solve on
+`MPI_COMM_SELF` with the 2-rank solve (relative 1e-8 on the final maxima). The
+PVTU record and its pieces are checked for the temperature, fuel and reaction
+rate fields.
+
 `solvers.mpi_fsi` (label `mpi`, `mpiexec -n 2`) covers HPC-MPI-01/02 and
 HPC-IO-01 for partitioned fluid-structure interaction on the regression case of
 `tests/test_fsi.cc`: a Stokes channel over an elastic block, parabolic inlet,
