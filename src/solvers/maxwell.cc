@@ -4,6 +4,7 @@
 #include <fem/materials/material_card.h>
 
 #include <deal.II/base/function_lib.h>
+#include <deal.II/base/function_parser.h>
 #include <deal.II/base/mpi.h>
 #include <deal.II/base/numbers.h>
 #include <deal.II/base/quadrature.h>
@@ -21,6 +22,9 @@
 #include <deal.II/lac/dynamic_sparsity_pattern.h>
 #include <deal.II/lac/full_matrix.h>
 #include <deal.II/lac/lapack_full_matrix.h>
+#include <deal.II/lac/precondition.h>
+#include <deal.II/lac/solver_cg.h>
+#include <deal.II/lac/solver_control.h>
 #include <deal.II/lac/sparse_matrix.h>
 #include <deal.II/lac/sparsity_pattern.h>
 #include <deal.II/lac/vector.h>
@@ -44,11 +48,13 @@
 #include <complex>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -163,6 +169,82 @@ Medium parse_medium(const Study &study) {
                              std::to_string(medium.relative_permeability));
   }
   return medium;
+}
+
+/// Position variable names understood by the expression parser, one per
+/// coordinate of the mesh.
+template <int dim> std::string coordinate_variables() {
+  if constexpr (dim == 1) {
+    return "x";
+  } else if constexpr (dim == 2) {
+    return "x,y";
+  } else {
+    return "x,y,z";
+  }
+}
+
+/// Initializes @p function (already sized to its number of components) from
+/// an expression string.
+///
+/// The syntax is the one of deal.II's FunctionParser (muparser): arithmetic,
+/// `sin`/`cos`/`exp`/... , the position variables `x`, `y`, `z` and the
+/// constant `pi`.
+template <int dim>
+void initialize_expression(dealii::FunctionParser<dim> &function,
+                           const std::string &expression, const std::string &what) {
+  const std::map<std::string, double> constants{{"pi", dealii::numbers::PI}};
+  try {
+    function.initialize(coordinate_variables<dim>(), expression, constants);
+  } catch (const std::exception &error) {
+    throw std::runtime_error(what + ": invalid expression '" + expression +
+                             "': " + error.what());
+  }
+}
+
+/// Dirichlet data `E_z = g(x)` per mesh boundary id, from
+/// `boundary_conditions[name] = "E_z=<expression>"`.
+///
+/// Every boundary without an entry keeps the homogeneous PEC condition
+/// `E_z = 0`. Other condition types (ports, impedance walls) are rejected.
+template <int dim>
+std::map<dealii::types::boundary_id, std::string>
+parse_boundary_values(const Study &study, const MeshMeta &meta) {
+  std::map<std::string, dealii::types::boundary_id> id_by_name;
+  for (const auto &[id, name] : meta.boundary_names) {
+    id_by_name.emplace(name, static_cast<dealii::types::boundary_id>(id));
+  }
+
+  std::map<dealii::types::boundary_id, std::string> values;
+  for (const auto &[name, spec] : study.boundary_conditions) {
+    const auto found = id_by_name.find(name);
+    if (found == id_by_name.end()) {
+      std::string known;
+      for (const auto &boundary : id_by_name) {
+        if (!known.empty()) {
+          known += ", ";
+        }
+        known += boundary.first;
+      }
+      throw std::runtime_error("maxwell: unknown boundary name '" + name + "' (known: " +
+                               (known.empty() ? "none" : known) + ")");
+    }
+    const std::string trimmed = trim(spec);
+    static constexpr std::string_view electric_field_prefix = "E_z=";
+    if (!trimmed.starts_with(electric_field_prefix)) {
+      throw std::runtime_error(
+          "maxwell: boundary '" + name + "' has unsupported condition '" + spec +
+          "' (supported: 'E_z=<expression>'); ports, impedance walls and the "
+          "time-harmonic problem are the next step");
+    }
+    const std::string expression = trim(trimmed.substr(electric_field_prefix.size()));
+    if (expression.empty()) {
+      throw std::runtime_error("maxwell: boundary '" + name + "' E_z is empty");
+    }
+    dealii::FunctionParser<dim> validation(1);
+    initialize_expression<dim>(validation, expression, "boundary '" + name + "' E_z");
+    values[found->second] = expression;
+  }
+  return values;
 }
 
 /// One eigenpair of the waveguide problem: k_c^2 and the E_z mode.
@@ -422,14 +504,11 @@ template <int dim> void Maxwell<dim>::solve() {
   } else {
     dealii::Triangulation<dim> triangulation;
     MeshReader<dim> reader(triangulation);
-    reader.read(study_.mesh_path);
+    const MeshMeta meta = reader.read(study_.mesh_path);
 
-    if (!study_.boundary_conditions.empty()) {
-      throw std::runtime_error(
-          "maxwell: boundary conditions are not supported yet; every boundary is a perfect "
-          "electric conductor (E_z = 0). Impedance walls, ports and the driven time-harmonic "
-          "problem are the next step");
-    }
+    // Dirichlet data per boundary; boundaries without an entry are PEC walls.
+    const std::map<dealii::types::boundary_id, std::string> dirichlet =
+        parse_boundary_values<dim>(study_, meta);
 
     // The element family is chosen from the mesh, but the mesh has to be
     // uniform: FE_SimplexP and FE_Q cannot be mixed.
@@ -466,20 +545,62 @@ template <int dim> void Maxwell<dim>::solve() {
         found != study_.solver_parameters.end()) {
       degree = parse_positive_integer(found->second, "solver parameter 'degree'");
     }
+    // Driven Helmholtz problem -Delta E_z - k^2 E_z = f with Dirichlet data:
+    // selected by `wavenumber`, `source` or boundary conditions. Without any
+    // of them the TM eigenmode problem is solved.
+    double wavenumber = 0.0;
+    const bool wavenumber_given = study_.solver_parameters.count("wavenumber") != 0;
+    if (const auto found = study_.solver_parameters.find("wavenumber");
+        found != study_.solver_parameters.end()) {
+      wavenumber = parse_double(found->second, "solver parameter 'wavenumber'");
+    }
+    std::unique_ptr<dealii::FunctionParser<dim>> maxwell_source;
+    if (const auto found = study_.solver_parameters.find("source");
+        found != study_.solver_parameters.end()) {
+      maxwell_source = std::make_unique<dealii::FunctionParser<dim>>(1);
+      initialize_expression<dim>(*maxwell_source, found->second, "solver parameter 'source'");
+    }
+    const bool driven = wavenumber_given || maxwell_source != nullptr || !dirichlet.empty();
+
     unsigned int requested_modes = default_num_modes;
-    if (const auto found = study_.solver_parameters.find("num_modes");
-        found != study_.solver_parameters.end()) {
-      requested_modes = parse_positive_integer(found->second, "solver parameter 'num_modes'");
-    }
     std::string eigensolver = "auto";
-    if (const auto found = study_.solver_parameters.find("eigensolver");
-        found != study_.solver_parameters.end()) {
-      eigensolver = trim(found->second);
-    }
-    if (eigensolver != "auto" && eigensolver != "slepc" && eigensolver != "lapack") {
-      throw std::runtime_error("solver parameter 'eigensolver' must be 'auto', 'slepc' or "
-                               "'lapack', got '" +
-                               eigensolver + "'");
+    unsigned int max_iterations = 1000;
+    double tolerance = 1e-9;
+    if (driven) {
+      if (study_.solver_parameters.count("num_modes") != 0 ||
+          study_.solver_parameters.count("eigensolver") != 0) {
+        throw std::runtime_error(
+            "maxwell: solver parameters 'num_modes' and 'eigensolver' only apply to the "
+            "eigenmode problem, not to the driven problem");
+      }
+      if (const auto found = study_.solver_parameters.find("max_iterations");
+          found != study_.solver_parameters.end()) {
+        max_iterations =
+            parse_positive_integer(found->second, "solver parameter 'max_iterations'");
+      }
+      if (const auto found = study_.solver_parameters.find("tolerance");
+          found != study_.solver_parameters.end()) {
+        tolerance = parse_double(found->second, "solver parameter 'tolerance'");
+        if (!(tolerance > 0.0 && tolerance < 1.0)) {
+          throw std::runtime_error("solver parameter 'tolerance' must be in (0, 1), got " +
+                                   found->second);
+        }
+      }
+    } else {
+      if (const auto found = study_.solver_parameters.find("num_modes");
+          found != study_.solver_parameters.end()) {
+        requested_modes =
+            parse_positive_integer(found->second, "solver parameter 'num_modes'");
+      }
+      if (const auto found = study_.solver_parameters.find("eigensolver");
+          found != study_.solver_parameters.end()) {
+        eigensolver = trim(found->second);
+      }
+      if (eigensolver != "auto" && eigensolver != "slepc" && eigensolver != "lapack") {
+        throw std::runtime_error("solver parameter 'eigensolver' must be 'auto', 'slepc' or "
+                                 "'lapack', got '" +
+                                 eigensolver + "'");
+      }
     }
 
     std::filesystem::path output_file(study_.mesh_path);
@@ -509,14 +630,15 @@ template <int dim> void Maxwell<dim>::solve() {
     dof_handler.distribute_dofs(*fe);
 
     const dealii::types::global_dof_index n_dofs = dof_handler.n_dofs();
-    if (requested_modes >= n_dofs) {
+    if (!driven && requested_modes >= n_dofs) {
       throw std::runtime_error("solver parameter 'num_modes' (" +
                                std::to_string(requested_modes) +
                                ") must be smaller than the number of degrees of freedom (" +
                                std::to_string(n_dofs) + ")");
     }
 
-    // Perfect electric conductor walls: E_z = 0 on every boundary.
+    // Dirichlet data: E_z = g(x) where given, E_z = 0 (perfect electric
+    // conductor) on every other boundary.
     dealii::AffineConstraints<double> constraints;
     const dealii::Functions::ZeroFunction<dim> pec_wall;
     std::set<dealii::types::boundary_id> boundary_ids;
@@ -529,13 +651,123 @@ template <int dim> void Maxwell<dim>::solve() {
     }
     if (boundary_ids.empty()) {
       throw std::runtime_error("mesh '" + study_.mesh_path +
-                               "' has no boundary faces to impose E_z = 0 on");
+                               "' has no boundary faces to impose E_z on");
     }
     for (const dealii::types::boundary_id id : boundary_ids) {
-      dealii::VectorTools::interpolate_boundary_values(*mapping, dof_handler, id, pec_wall,
-                                                      constraints);
+      const auto found = dirichlet.find(id);
+      if (found == dirichlet.end()) {
+        dealii::VectorTools::interpolate_boundary_values(*mapping, dof_handler, id, pec_wall,
+                                                        constraints);
+      } else {
+        dealii::FunctionParser<dim> prescribed(1);
+        initialize_expression<dim>(prescribed, found->second, "boundary E_z");
+        dealii::VectorTools::interpolate_boundary_values(*mapping, dof_handler, id, prescribed,
+                                                        constraints);
+      }
+    }
+    for (const auto &[id, expression] : dirichlet) {
+      if (boundary_ids.count(id) == 0) {
+        throw std::runtime_error("maxwell: boundary id " + std::to_string(id) +
+                                 " has E_z data but no boundary faces in mesh '" +
+                                 study_.mesh_path + "'");
+      }
     }
     constraints.close();
+
+    if (driven) {
+      dealii::DynamicSparsityPattern driven_sparsity(n_dofs);
+      dealii::DoFTools::make_sparsity_pattern(dof_handler, driven_sparsity, constraints,
+                                             /*keep_constrained_dofs=*/false);
+      dealii::SparsityPattern driven_pattern;
+      driven_pattern.copy_from(driven_sparsity);
+      dealii::SparseMatrix<double> system_matrix(driven_pattern);
+      dealii::Vector<double> solution(n_dofs);
+      dealii::Vector<double> system_rhs(n_dofs);
+
+      dealii::FEValues<dim> driven_values(*mapping, *fe, *quadrature,
+                                          dealii::update_values | dealii::update_gradients |
+                                              dealii::update_quadrature_points |
+                                              dealii::update_JxW_values);
+      const unsigned int driven_dofs_per_cell = fe->n_dofs_per_cell();
+      const unsigned int driven_q_points = driven_values.n_quadrature_points;
+      dealii::FullMatrix<double> cell_matrix(driven_dofs_per_cell, driven_dofs_per_cell);
+      dealii::Vector<double> cell_rhs(driven_dofs_per_cell);
+      std::vector<dealii::types::global_dof_index> driven_dof_indices(driven_dofs_per_cell);
+
+      // Weak form: (grad E_z, grad v) - k^2 (E_z, v) = (f, v). The
+      // inhomogeneous Dirichlet data is moved to the right-hand side by the
+      // constrained distribution.
+      for (const auto &cell : dof_handler.active_cell_iterators()) {
+        if (cancelled_.load()) {
+          throw std::runtime_error("maxwell solve cancelled");
+        }
+        driven_values.reinit(cell);
+        cell_matrix = 0.0;
+        cell_rhs = 0.0;
+        for (unsigned int q = 0; q < driven_q_points; ++q) {
+          if (maxwell_source) {
+            const double source_value =
+                maxwell_source->value(driven_values.quadrature_point(q));
+            for (unsigned int i = 0; i < driven_dofs_per_cell; ++i) {
+              cell_rhs(i) +=
+                  source_value * driven_values.shape_value(i, q) * driven_values.JxW(q);
+            }
+          }
+          for (unsigned int i = 0; i < driven_dofs_per_cell; ++i) {
+            for (unsigned int j = 0; j < driven_dofs_per_cell; ++j) {
+              cell_matrix(i, j) +=
+                  (driven_values.shape_grad(i, q) * driven_values.shape_grad(j, q) -
+                   wavenumber * wavenumber * driven_values.shape_value(i, q) *
+                       driven_values.shape_value(j, q)) *
+                  driven_values.JxW(q);
+            }
+          }
+        }
+        cell->get_dof_indices(driven_dof_indices);
+        constraints.distribute_local_to_global(cell_matrix, cell_rhs, driven_dof_indices,
+                                               system_matrix, system_rhs);
+      }
+
+      const double rhs_norm = system_rhs.l2_norm();
+      dealii::SolverControl solver_control(
+          max_iterations, tolerance * (rhs_norm > 0.0 ? rhs_norm : 1.0));
+      dealii::SolverCG<dealii::Vector<double>> solver(solver_control);
+      dealii::PreconditionSSOR<dealii::SparseMatrix<double>> preconditioner;
+      preconditioner.initialize(system_matrix, 1.2);
+      solver.solve(system_matrix, solution, system_rhs, preconditioner);
+      constraints.distribute(solution);
+
+      relative_permittivity_ = medium.relative_permittivity;
+      relative_permeability_ = medium.relative_permeability;
+      speed_of_light_ = speed_of_light;
+      output_path_ = output_file.string();
+
+      // Output: the driven electric field E_z. Plain text keeps the VTU
+      // readable and diffable by the verification harness.
+      dealii::DataOut<dim> data_out;
+      data_out.attach_dof_handler(dof_handler);
+      data_out.add_data_vector(dof_handler, solution, std::vector<std::string>{"E_z"});
+      data_out.build_patches(*mapping, degree);
+
+      dealii::DataOutBase::VtkFlags vtk_flags;
+      vtk_flags.compression_level = dealii::DataOutBase::CompressionLevel::plain_text;
+      data_out.set_flags(vtk_flags);
+
+      if (const std::filesystem::path parent =
+              std::filesystem::path(output_path_).parent_path();
+          !parent.empty()) {
+        std::filesystem::create_directories(parent);
+      }
+      std::ofstream output{std::filesystem::path(output_path_)};
+      if (!output) {
+        throw std::runtime_error("cannot open output file '" + output_path_ + "'");
+      }
+      data_out.write_vtu(output);
+      if (!output) {
+        throw std::runtime_error("failed to write output file '" + output_path_ + "'");
+      }
+      return;
+    }
 
     dealii::DynamicSparsityPattern dsp(n_dofs);
     dealii::DoFTools::make_sparsity_pattern(dof_handler, dsp, constraints,

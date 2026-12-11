@@ -4,6 +4,7 @@
 #include <fem/materials/material_card.h>
 
 #include <deal.II/base/function_lib.h>
+#include <deal.II/base/function_parser.h>
 #include <deal.II/base/numbers.h>
 #include <deal.II/base/quadrature.h>
 #include <deal.II/base/quadrature_lib.h>
@@ -34,11 +35,13 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace fem {
@@ -137,6 +140,82 @@ double parse_relative_permeability(const Study &study) {
   return relative_permeability;
 }
 
+/// Position variable names understood by the expression parser, one per
+/// coordinate of the mesh.
+template <int dim> std::string coordinate_variables() {
+  if constexpr (dim == 1) {
+    return "x";
+  } else if constexpr (dim == 2) {
+    return "x,y";
+  } else {
+    return "x,y,z";
+  }
+}
+
+/// Initializes @p function (already sized to its number of components) from
+/// an expression string.
+///
+/// The syntax is the one of deal.II's FunctionParser (muparser): arithmetic,
+/// `sin`/`cos`/`exp`/... , the position variables `x`, `y`, `z` and the
+/// constant `pi`.
+template <int dim>
+void initialize_expression(dealii::FunctionParser<dim> &function,
+                           const std::string &expression, const std::string &what) {
+  const std::map<std::string, double> constants{{"pi", dealii::numbers::PI}};
+  try {
+    function.initialize(coordinate_variables<dim>(), expression, constants);
+  } catch (const std::exception &error) {
+    throw std::runtime_error(what + ": invalid expression '" + expression +
+                             "': " + error.what());
+  }
+}
+
+/// Dirichlet data `A_z = g(x)` per mesh boundary id, from
+/// `boundary_conditions[name] = "A_z=<expression>"`.
+///
+/// Every boundary without an entry keeps the homogeneous condition
+/// `A_z = 0`. Other condition types are rejected.
+template <int dim>
+std::map<dealii::types::boundary_id, std::string>
+parse_boundary_values(const Study &study, const MeshMeta &meta) {
+  std::map<std::string, dealii::types::boundary_id> id_by_name;
+  for (const auto &[id, name] : meta.boundary_names) {
+    id_by_name.emplace(name, static_cast<dealii::types::boundary_id>(id));
+  }
+
+  std::map<dealii::types::boundary_id, std::string> values;
+  for (const auto &[name, spec] : study.boundary_conditions) {
+    const auto found = id_by_name.find(name);
+    if (found == id_by_name.end()) {
+      std::string known;
+      for (const auto &boundary : id_by_name) {
+        if (!known.empty()) {
+          known += ", ";
+        }
+        known += boundary.first;
+      }
+      throw std::runtime_error("magnetostatics: unknown boundary name '" + name +
+                               "' (known: " + (known.empty() ? "none" : known) + ")");
+    }
+    const std::string trimmed = trim(spec);
+    static constexpr std::string_view potential_prefix = "A_z=";
+    if (!trimmed.starts_with(potential_prefix)) {
+      throw std::runtime_error(
+          "magnetostatics: boundary '" + name + "' has unsupported condition '" + spec +
+          "' (supported: 'A_z=<expression>'); surface currents and the "
+          "magnetic-insulation condition are the next step");
+    }
+    const std::string expression = trim(trimmed.substr(potential_prefix.size()));
+    if (expression.empty()) {
+      throw std::runtime_error("magnetostatics: boundary '" + name + "' A_z is empty");
+    }
+    dealii::FunctionParser<dim> validation(1);
+    initialize_expression<dim>(validation, expression, "boundary '" + name + "' A_z");
+    values[found->second] = expression;
+  }
+  return values;
+}
+
 /// Nodal magnitude of the magnetic flux density, |B| = |curl A|.
 ///
 /// For the 2D out-of-plane potential `A = A_z e_z` this is exactly
@@ -223,14 +302,11 @@ template <int dim> void Magnetostatics<dim>::solve() {
   } else {
     dealii::Triangulation<dim> triangulation;
     MeshReader<dim> reader(triangulation);
-    reader.read(study_.mesh_path);
+    const MeshMeta meta = reader.read(study_.mesh_path);
 
-    if (!study_.boundary_conditions.empty()) {
-      throw std::runtime_error(
-          "magnetostatics: boundary conditions are not supported yet; the vector potential "
-          "A_z = 0 is applied on every boundary. Inhomogeneous A_z values and the "
-          "dA_z/dn = 0 magnetic-insulation condition are the next step");
-    }
+    // Dirichlet data per boundary; boundaries without an entry keep A_z = 0.
+    const std::map<dealii::types::boundary_id, std::string> dirichlet =
+        parse_boundary_values<dim>(study_, meta);
 
     // The element family is chosen from the mesh, but the mesh has to be
     // uniform: FE_SimplexP and FE_Q cannot be mixed.
@@ -261,14 +337,33 @@ template <int dim> void Magnetostatics<dim>::solve() {
     const double permeability = relative_permeability * vacuum_permeability;
     const double reluctivity = 1.0 / permeability;
 
+    // Volumetric source J_z: either the uniform `current_density` or the
+    // position-dependent `source` expression.
     const auto current_entry = study_.solver_parameters.find("current_density");
-    if (current_entry == study_.solver_parameters.end()) {
+    const auto source_entry = study_.solver_parameters.find("source");
+    if (current_entry != study_.solver_parameters.end() &&
+        source_entry != study_.solver_parameters.end()) {
       throw std::runtime_error(
-          "magnetostatics needs a uniform current density: set solver parameter "
-          "'current_density' (J_z, A per squared mesh length unit)");
+          "magnetostatics: set either 'current_density' (uniform J_z) or 'source' "
+          "(J_z as an expression), not both");
     }
-    const double current_density =
-        parse_double(trim(current_entry->second), "solver parameter 'current_density'");
+    if (current_entry == study_.solver_parameters.end() &&
+        source_entry == study_.solver_parameters.end()) {
+      throw std::runtime_error(
+          "magnetostatics needs a current density: set solver parameter 'current_density' "
+          "(uniform J_z, A per squared mesh length unit) or 'source' (J_z as an "
+          "expression of the position)");
+    }
+    double current_density = 0.0;
+    std::unique_ptr<dealii::FunctionParser<dim>> current_source;
+    if (current_entry != study_.solver_parameters.end()) {
+      current_density =
+          parse_double(trim(current_entry->second), "solver parameter 'current_density'");
+    } else {
+      current_source = std::make_unique<dealii::FunctionParser<dim>>(1);
+      initialize_expression<dim>(*current_source, source_entry->second,
+                                 "solver parameter 'source'");
+    }
 
     unsigned int degree = 1;
     if (const auto found = study_.solver_parameters.find("degree");
@@ -317,8 +412,8 @@ template <int dim> void Magnetostatics<dim>::solve() {
     dealii::DoFHandler<dim> dof_handler(triangulation);
     dof_handler.distribute_dofs(*fe);
 
-    // A_z = 0 on every boundary: the magnetic analogue of a pressure-release
-    // wall, and the benchmark condition of the disk test.
+    // Dirichlet data: A_z = g(x) where given, A_z = 0 on every other boundary
+    // (the magnetic analogue of a pressure-release wall).
     dealii::AffineConstraints<double> constraints;
     const dealii::Functions::ZeroFunction<dim> zero_potential;
     std::set<dealii::types::boundary_id> boundary_ids;
@@ -331,11 +426,26 @@ template <int dim> void Magnetostatics<dim>::solve() {
     }
     if (boundary_ids.empty()) {
       throw std::runtime_error("mesh '" + study_.mesh_path +
-                               "' has no boundary faces to impose A_z = 0 on");
+                               "' has no boundary faces to impose A_z on");
     }
     for (const dealii::types::boundary_id id : boundary_ids) {
-      dealii::VectorTools::interpolate_boundary_values(*mapping, dof_handler, id,
-                                                      zero_potential, constraints);
+      const auto found = dirichlet.find(id);
+      if (found == dirichlet.end()) {
+        dealii::VectorTools::interpolate_boundary_values(*mapping, dof_handler, id,
+                                                        zero_potential, constraints);
+      } else {
+        dealii::FunctionParser<dim> prescribed(1);
+        initialize_expression<dim>(prescribed, found->second, "boundary A_z");
+        dealii::VectorTools::interpolate_boundary_values(*mapping, dof_handler, id, prescribed,
+                                                        constraints);
+      }
+    }
+    for (const auto &[id, expression] : dirichlet) {
+      if (boundary_ids.count(id) == 0) {
+        throw std::runtime_error("magnetostatics: boundary id " + std::to_string(id) +
+                                 " has A_z data but no boundary faces in mesh '" +
+                                 study_.mesh_path + "'");
+      }
     }
     constraints.close();
 
@@ -350,6 +460,7 @@ template <int dim> void Magnetostatics<dim>::solve() {
 
     dealii::FEValues<dim> fe_values(*mapping, *fe, *quadrature,
                                    dealii::update_values | dealii::update_gradients |
+                                       dealii::update_quadrature_points |
                                        dealii::update_JxW_values);
     const unsigned int dofs_per_cell = fe->n_dofs_per_cell();
     const unsigned int n_q_points = fe_values.n_quadrature_points;
@@ -368,8 +479,11 @@ template <int dim> void Magnetostatics<dim>::solve() {
       cell_matrix = 0.0;
       cell_rhs = 0.0;
       for (unsigned int q = 0; q < n_q_points; ++q) {
+        const double source_value =
+            current_source ? current_source->value(fe_values.quadrature_point(q))
+                            : current_density;
         for (unsigned int i = 0; i < dofs_per_cell; ++i) {
-          cell_rhs(i) += current_density * fe_values.shape_value(i, q) * fe_values.JxW(q);
+          cell_rhs(i) += source_value * fe_values.shape_value(i, q) * fe_values.JxW(q);
           for (unsigned int j = 0; j < dofs_per_cell; ++j) {
             cell_matrix(i, j) += reluctivity *
                                  (fe_values.shape_grad(i, q) * fe_values.shape_grad(j, q)) *

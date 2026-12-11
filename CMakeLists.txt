@@ -1010,6 +1010,107 @@ if(FEM_WITH_DEALII)
         endforeach()
       endif()
 
+      # Electromagnetics MMS verification: manufactured 2D TM Maxwell
+      # (-Delta E_z - k^2 E_z = f) and magnetostatics
+      # (-div((1/mu) grad A_z) = J_z) solutions with exact Dirichlet data.
+      # See tests/verification/electromagnetics/README.md.
+      set(em_verification_output_dir
+        "${CMAKE_CURRENT_BINARY_DIR}/verification/electromagnetics"
+      )
+      add_executable(verify_mms_maxwell
+        tests/verification/electromagnetics/verify_mms_maxwell.cc
+      )
+      target_link_libraries(verify_mms_maxwell fem_solvers)
+      deal_ii_setup_target(verify_mms_maxwell)
+      add_test(
+        NAME electromagnetics.verification_mms_maxwell
+        COMMAND verify_mms_maxwell ${em_verification_output_dir}
+      )
+      set_tests_properties(electromagnetics.verification_mms_maxwell
+        PROPERTIES LABELS "electromagnetics" TIMEOUT 600
+      )
+
+      add_executable(verify_mms_magnetostatics
+        tests/verification/electromagnetics/verify_mms_magnetostatics.cc
+      )
+      target_link_libraries(verify_mms_magnetostatics fem_solvers)
+      deal_ii_setup_target(verify_mms_magnetostatics)
+      add_test(
+        NAME electromagnetics.verification_mms_magnetostatics
+        COMMAND verify_mms_magnetostatics ${em_verification_output_dir}
+      )
+      set_tests_properties(electromagnetics.verification_mms_magnetostatics
+        PROPERTIES LABELS "electromagnetics" TIMEOUT 600
+      )
+
+      if(Python3_Interpreter_FOUND)
+        foreach(case mms_maxwell_quad mms_maxwell_simplex)
+          add_test(
+            NAME electromagnetics.${case}_l2_convergence
+            COMMAND Python3::Interpreter
+                    ${CMAKE_CURRENT_SOURCE_DIR}/scripts/convergence_table.py
+                    ${em_verification_output_dir}/${case}.csv
+                    --error-column l2 --expect 2.0 --tol 0.2
+          )
+          add_test(
+            NAME electromagnetics.${case}_h1_convergence
+            COMMAND Python3::Interpreter
+                    ${CMAKE_CURRENT_SOURCE_DIR}/scripts/convergence_table.py
+                    ${em_verification_output_dir}/${case}.csv
+                    --error-column h1 --expect 1.0 --tol 0.2
+          )
+          add_test(
+            NAME electromagnetics.${case}_golden
+            COMMAND Python3::Interpreter
+                    ${CMAKE_CURRENT_SOURCE_DIR}/scripts/compare_csv.py
+                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/verification/electromagnetics/reference/${case}.csv
+                    ${em_verification_output_dir}/${case}.csv
+                    --atol 1e-12 --rtol 1e-6
+          )
+          set_tests_properties(
+            electromagnetics.${case}_l2_convergence
+            electromagnetics.${case}_h1_convergence
+            electromagnetics.${case}_golden
+            PROPERTIES
+              LABELS "electromagnetics"
+              DEPENDS electromagnetics.verification_mms_maxwell
+          )
+        endforeach()
+
+        foreach(case mms_magnetostatics_quad mms_magnetostatics_simplex)
+          add_test(
+            NAME electromagnetics.${case}_l2_convergence
+            COMMAND Python3::Interpreter
+                    ${CMAKE_CURRENT_SOURCE_DIR}/scripts/convergence_table.py
+                    ${em_verification_output_dir}/${case}.csv
+                    --error-column l2 --expect 2.0 --tol 0.2
+          )
+          add_test(
+            NAME electromagnetics.${case}_h1_convergence
+            COMMAND Python3::Interpreter
+                    ${CMAKE_CURRENT_SOURCE_DIR}/scripts/convergence_table.py
+                    ${em_verification_output_dir}/${case}.csv
+                    --error-column h1 --expect 1.0 --tol 0.2
+          )
+          add_test(
+            NAME electromagnetics.${case}_golden
+            COMMAND Python3::Interpreter
+                    ${CMAKE_CURRENT_SOURCE_DIR}/scripts/compare_csv.py
+                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/verification/electromagnetics/reference/${case}.csv
+                    ${em_verification_output_dir}/${case}.csv
+                    --atol 1e-12 --rtol 1e-6
+          )
+          set_tests_properties(
+            electromagnetics.${case}_l2_convergence
+            electromagnetics.${case}_h1_convergence
+            electromagnetics.${case}_golden
+            PROPERTIES
+              LABELS "electromagnetics"
+              DEPENDS electromagnetics.verification_mms_magnetostatics
+          )
+        endforeach()
+      endif()
+
       # End-to-end test of the sidecar executable on a temporary watch folder:
       # a valid structural study and a malformed one are processed once.
       add_executable(test_fem_sidecar tests/test_fem_sidecar.cc)
