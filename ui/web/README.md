@@ -137,9 +137,10 @@ When the build exports the web test hooks
 (`-DFEM_BUILD_WEB_TEST_HOOKS=ON`), the test also proves the asynchronous
 sidecar result reaches the UI:
 
-1. The fake sidecar implements the three routes of `fem_sidecar --http`
-   (`GET /api/health`, `POST /api/studies`, `GET /api/studies/<id>`) with the
-   same CORS headers and preflight answer, and returns a fixed result document
+1. The fake sidecar implements the three routes the web UI uses from
+   `fem_sidecar --http` (`GET /api/health`, `POST /api/studies?wait=1`,
+   `GET /api/studies/<id>`) with the same CORS headers and preflight answer,
+   and returns a fixed result document
    (`backend: fake-elasticity`, `status: done`, `iterations: 7`, one output).
    The page gets its origin through `window.femApiBaseUrl`, injected before the
    module starts.
@@ -272,9 +273,12 @@ and in `fem_sidecar --help`; the sidecar uses the vendored cpp-httplib
 - **The sidecar must be running.** There is no retry: a failed fetch is
   reported as `failed` with the transport error in the Results panel and the
   log.
-- **No live solver progress.** `POST /api/studies` answers only after the
-  solve finished, so the panel shows `running` for the whole solve and then
-  `done`/`failed`; it cannot stream iterations.
+- **No live solver progress.** The service posts with `?wait=1`, so
+  `POST /api/studies` answers only after the solve finished: the panel shows
+  `running` for the whole solve and then `done`/`failed`; it cannot stream
+  iterations. (The sidecar also offers an asynchronous job API, `202` plus
+  polling, which this client does not use; see
+  `docs/solidcraft-integration.md`.)
 - **Output paths are sidecar paths.** The `outputs` list is what the native
   solver wrote, so it is not necessarily reachable from the browser.
 - **One window, no interpreter, no copy/paste or IME** (Slint-on-the-web

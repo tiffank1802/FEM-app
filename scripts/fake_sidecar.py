@@ -5,7 +5,8 @@ Implements the three routes the web UI uses (see docs/solidcraft-integration.md
 and apps/fem_sidecar/main.cc) without a solver:
 
   GET  /api/health          -> {"status": "ok"}
-  POST /api/studies        -> a fixed result document with an id
+  POST /api/studies        -> a fixed result document with an id (the UI
+                              sends ?wait=1; the query string is ignored)
   GET  /api/studies/<id>   -> the stored result document, or 404
 
 Every response carries the same permissive CORS headers as the real sidecar
@@ -28,6 +29,7 @@ import signal
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock
+from urllib.parse import urlsplit
 
 CORS_HEADERS = {
     "Access-Control-Allow-Origin": "*",
@@ -96,11 +98,12 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
-        if self.path == "/api/health":
+        path = urlsplit(self.path).path
+        if path == "/api/health":
             self._send_json(200, {"status": "ok"})
             return
-        if self.path.startswith("/api/studies/"):
-            study_id = self.path[len("/api/studies/"):]
+        if path.startswith("/api/studies/"):
+            study_id = path[len("/api/studies/"):]
             document = STATE.find(study_id)
             if document is None:
                 self._send_json(404, {"error": "unknown study id"})
@@ -110,7 +113,9 @@ class Handler(BaseHTTPRequestHandler):
         self._send_json(404, {"error": "not found"})
 
     def do_POST(self):
-        if self.path != "/api/studies":
+        # The real sidecar queues a study unless ?wait=1 asks for the result
+        # directly; the fake has no queue and always answers like ?wait=1.
+        if urlsplit(self.path).path != "/api/studies":
             self._send_json(404, {"error": "not found"})
             return
         length = int(self.headers.get("Content-Length", "0"))

@@ -248,8 +248,10 @@ void RemoteFemService::submit_study(const fem::Study &study,
   running.state = "running";
   deliver(running);
 
+  // `?wait=1` keeps the request blocking: the sidecar answers with the
+  // finished result document instead of a queued job to poll.
   const std::string body = fem::to_json(study);
-  const std::string url = base_url_ + "/api/studies";
+  const std::string url = base_url_ + "/api/studies?wait=1";
 #if defined(__EMSCRIPTEN__)
   // Asynchronous: the promise calls fem_remote_deliver() later.
   fem_fetch_study(url.c_str(), body.c_str(), this);
@@ -257,7 +259,7 @@ void RemoteFemService::submit_study(const fem::Study &study,
   httplib::Client client(base_url_);
   client.set_connection_timeout(std::chrono::seconds(2));
   client.set_read_timeout(std::chrono::seconds(300));
-  const httplib::Result response = client.Post("/api/studies", body, "application/json");
+  const httplib::Result response = client.Post("/api/studies?wait=1", body, "application/json");
   if (!response) {
     StudySubmission failed;
     failed.state = "failed";
