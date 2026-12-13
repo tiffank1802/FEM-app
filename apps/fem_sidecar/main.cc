@@ -7,9 +7,12 @@
 //    the deal.II backend selected for each study, records the outcome as
 //    `<study>.result.json` and renames the study to `.study.done.json` or
 //    `.study.failed.json`. The original study file is never deleted.
-//  - `--http PORT`: a small JSON API for the web UI: `GET /api/health`,
-//    `POST /api/studies` (body: a study document, response: its result
-//    document) and `GET /api/studies/<id>` (the stored result, or 404). The
+//  - `--http PORT`: a small JSON job API for the UIs: `GET /api/health`,
+//    `GET /api/backends`, `POST /api/studies` (body: a study document; the
+//    study is queued and answered with 202, or run to completion with
+//    `?wait=1`), `GET /api/studies` (the job list), `GET /api/studies/<id>`
+//    (the job status or its result document) and
+//    `GET /api/studies/<id>/outputs/<index>` (one solver output file). The
 //    server binds 127.0.0.1 and enables CORS so a page served from another
 //    local port can call it.
 
@@ -50,7 +53,9 @@
 #include <chrono>
 #include <condition_variable>
 #include <csignal>
+#include <cstddef>
 #include <cstdio>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -464,52 +469,99 @@ std::string error_json(const std::string &message) {
   return "{\"error\": \"" + json_escape(message) + "\"}\n";
 }
 
+/// The short job document of a study that has not finished yet.
+std::string status_json(const std::string &id, const std::string &status) {
+  return "{\"id\": \"" + json_escape(id) + "\", \"status\": \"" + json_escape(status) + "\"}\n";
+}
+
+/// Serialises the registered backends for the solver dropdown of a UI.
+///
+/// `description` is a one-line label built from the backend name, engine and
+/// execution model; `modules` lists the module ids the backend accepts.
+std::string backends_json(const fem::BackendRegistry &registry) {
+  std::ostringstream out;
+  out << "{\"backends\": [";
+  bool first_backend = true;
+  for (const fem::SolverBackend *backend : registry.list_backends()) {
+    const fem::BackendInfo &info = backend->info();
+    out << (first_backend ? "\n  " : ",\n  ");
+    first_backend = false;
+    out << "{\"id\": \"" << json_escape(info.id) << "\", \"name\": \"" << json_escape(info.name)
+        << "\", \"engine\": \"" << json_escape(info.engine) << "\", \"execution\": \""
+        << json_escape(fem::to_string(info.execution)) << "\", \"modules\": [";
+    for (std::size_t i = 0; i < info.supported_modules.size(); ++i) {
+      if (i != 0) {
+        out << ", ";
+      }
+      out << '"' << json_escape(fem::to_string(info.supported_modules[i])) << '"';
+    }
+    out << "], \"description\": \""
+        << json_escape(info.name + " (" + info.engine + ", " + fem::to_string(info.execution) + ")")
+        << "\"}";
+  }
+  out << "\n]}\n";
+  return out.str();
+}
+
 /// Hands solver jobs to the thread that called MPI_Init.
 ///
 /// deal.II backends may call MPI even in a serial run, and with the default MPI
 /// threading level those calls are only valid on the initializing thread. HTTP
-/// handlers run on cpp-httplib worker threads, so they queue the job here and
-/// block until the main loop has executed it. The submit mutex serialises the
-/// handlers, which also keeps one solve at a time: the registered backend
-/// instances are not thread-safe.
+/// handlers run on cpp-httplib worker threads, so they queue the job here; the
+/// main loop executes the jobs one at a time in submission order, which also
+/// keeps one solve at a time: the registered backend instances are not
+/// thread-safe. A handler either returns right after queueing (asynchronous
+/// job) or waits for its job to run (`?wait=1`).
 class SolverQueue {
 public:
-  /// Runs @p job on the main thread and waits for it. Returns false when the
-  /// server is stopping and the job was not run.
+  /// Queues @p job for the main thread and returns at once. Returns false when
+  /// the server is stopping and the job was discarded.
+  bool submit(std::function<void()> job) {
+    std::lock_guard lock(mutex_);
+    if (stop_) {
+      return false;
+    }
+    jobs_.push_back(Job{std::move(job), nullptr});
+    wake_.notify_all();
+    return true;
+  }
+
+  /// Queues @p job and waits until the main thread ran it. Returns false when
+  /// the server stopped before the job ran.
   bool run_on_main_thread(std::function<void()> job) {
-    std::unique_lock submission(submission_mutex_);
+    auto done = std::make_shared<bool>(false);
     std::unique_lock lock(mutex_);
     if (stop_) {
       return false;
     }
-    job_ = std::move(job);
-    has_job_ = true;
+    jobs_.push_back(Job{std::move(job), done});
     wake_.notify_all();
-    wake_.wait(lock, [this] { return !has_job_ || stop_; });
-    const bool ran = !has_job_;
-    job_ = nullptr;
-    return ran;
+    wake_.wait(lock, [&] { return *done || stop_; });
+    return *done;
   }
 
-  /// Main-loop side: runs the queued job, waiting at most @p timeout for one.
-  /// Returns false once stop() was called.
+  /// Main-loop side: runs the oldest queued job, waiting at most @p timeout
+  /// for one. Returns false once stop() was called.
   bool execute_pending(std::chrono::milliseconds timeout = std::chrono::milliseconds(100)) {
-    std::function<void()> job;
+    Job job;
     {
       std::unique_lock lock(mutex_);
-      wake_.wait_for(lock, timeout, [this] { return has_job_ || stop_; });
+      wake_.wait_for(lock, timeout, [this] { return !jobs_.empty() || stop_; });
       if (stop_) {
         return false;
       }
-      if (!has_job_) {
+      if (jobs_.empty()) {
         return true;
       }
-      job = std::move(job_);
+      job = std::move(jobs_.front());
+      jobs_.pop_front();
     }
-    job(); // run_study never throws
+    job.run(); // run_study never throws
     {
       std::lock_guard lock(mutex_);
-      has_job_ = false;
+      if (job.done) {
+        *job.done = true;
+      }
     }
     wake_.notify_all();
     return true;
@@ -519,20 +571,36 @@ public:
     {
       std::lock_guard lock(mutex_);
       stop_ = true;
+      jobs_.clear();
     }
     wake_.notify_all();
   }
 
 private:
-  std::mutex submission_mutex_; // one queued job at a time
+  struct Job {
+    std::function<void()> run;
+    std::shared_ptr<bool> done; // null for asynchronous jobs
+  };
+
   std::mutex mutex_;
   std::condition_variable wake_;
-  std::function<void()> job_;
-  bool has_job_ = false;
+  std::deque<Job> jobs_;
   bool stop_ = false;
 };
 
-/// Results of the HTTP service, kept in memory for the life of the process.
+/// One study submitted over HTTP: its job status and, once finished, its
+/// result document and the output files the client may download.
+struct StudyRecord {
+  std::string status; // "queued", "running", "done" or "failed"
+  std::string document;
+  std::vector<std::string> output_paths;
+};
+
+/// Studies of the HTTP service, kept in memory for the life of the process.
+///
+/// Every transition replaces the stored document under the mutex: the HTTP
+/// workers read it while the main thread moves the study through
+/// queued -> running -> done/failed.
 struct HttpState {
   HttpState(fem::BackendRegistry &registry_in, Probes &probes_in, const Options &options_in,
             SolverQueue &solver_in, std::ostream &log_in)
@@ -545,36 +613,92 @@ struct HttpState {
   SolverQueue &solver;
   std::ostream &log;
 
-  std::mutex results_mutex;
-  std::map<std::string, std::string> results;
+  std::mutex studies_mutex;
+  std::map<std::string, StudyRecord> studies;
+  std::vector<std::string> order; // ids in submission order, for the listing
   unsigned long next_id = 0;
 
-  std::string next_study_id() {
-    std::lock_guard lock(results_mutex);
-    return std::to_string(++next_id);
+  /// Registers a new study as queued and returns its id.
+  std::string enqueue() {
+    std::lock_guard lock(studies_mutex);
+    const std::string id = std::to_string(++next_id);
+    studies[id] = StudyRecord{"queued", status_json(id, "queued"), {}};
+    order.push_back(id);
+    return id;
   }
 
-  void store(const std::string &id, std::string document) {
-    std::lock_guard lock(results_mutex);
-    results[id] = std::move(document);
+  void mark_running(const std::string &id) {
+    std::lock_guard lock(studies_mutex);
+    studies[id] = StudyRecord{"running", status_json(id, "running"), {}};
+  }
+
+  void finish(const StudyOutcome &outcome) {
+    std::lock_guard lock(studies_mutex);
+    studies[outcome.id] = StudyRecord{outcome.status, outcome_json(outcome), outcome.output_paths};
   }
 
   bool find(const std::string &id, std::string &document) {
-    std::lock_guard lock(results_mutex);
-    const auto entry = results.find(id);
-    if (entry == results.end()) {
+    std::lock_guard lock(studies_mutex);
+    const auto entry = studies.find(id);
+    if (entry == studies.end()) {
       return false;
     }
-    document = entry->second;
+    document = entry->second.document;
     return true;
   }
+
+  /// `{"studies": [{"id": ..., "status": ...}, ...]}` in submission order.
+  std::string list_json() {
+    std::lock_guard lock(studies_mutex);
+    std::string out = "{\"studies\": [";
+    for (std::size_t i = 0; i < order.size(); ++i) {
+      if (i != 0) {
+        out += ", ";
+      }
+      const StudyRecord &record = studies[order[i]];
+      out += "{\"id\": \"" + json_escape(order[i]) + "\", \"status\": \"" +
+             json_escape(record.status) + "\"}";
+    }
+    out += "]}\n";
+    return out;
+  }
+
+  /// Resolves the @p index-th output of a finished study. Returns the HTTP
+  /// status to answer with: 200 and the path, 404 for an unknown study or
+  /// index, 409 while the study is still queued or running.
+  int output_path(const std::string &id, std::size_t index, std::string &path) {
+    std::lock_guard lock(studies_mutex);
+    const auto entry = studies.find(id);
+    if (entry == studies.end()) {
+      return 404;
+    }
+    const StudyRecord &record = entry->second;
+    if (record.status != "done" && record.status != "failed") {
+      return 409;
+    }
+    if (index >= record.output_paths.size()) {
+      return 404;
+    }
+    path = record.output_paths[index];
+    return 200;
+  }
 };
+
+/// `?wait=1` (or `?wait=true`) asks POST /api/studies to answer with the
+/// finished result instead of the queued job.
+bool wants_blocking_run(const httplib::Request &request) {
+  if (!request.has_param("wait")) {
+    return false;
+  }
+  const std::string value = request.get_param_value("wait");
+  return value == "1" || value == "true";
+}
 
 /// Serves the JSON API on 127.0.0.1 until SIGINT/SIGTERM.
 ///
 /// Port 0 binds an ephemeral port; the bound port is printed so a supervisor
 /// (or the test) can connect. Study runs are executed on this (main) thread by
-/// SolverQueue while the HTTP workers only wait for their result.
+/// SolverQueue while the HTTP workers only queue them and report their state.
 int serve_http(const Options &options, fem::BackendRegistry &registry, Probes &probes,
                std::ostream &log) {
   httplib::Server server;
@@ -597,37 +721,63 @@ int serve_http(const Options &options, fem::BackendRegistry &registry, Probes &p
     response.set_content(R"({"status":"ok"})", "application/json");
   });
 
-  server.Post("/api/studies", [&state](const httplib::Request &request,
-                                      httplib::Response &response) {
-    fem::Study study;
-    try {
-      std::istringstream input(request.body);
-      study = fem::study_from_json(input);
-    } catch (const std::exception &error) {
-      response.status = 400;
-      response.set_content(error_json(error.what()), "application/json");
-      return;
-    }
+  // The registry is only read after start-up, so no lock is needed here.
+  const std::string backends_document = backends_json(registry);
+  server.Get("/api/backends",
+             [backends_document](const httplib::Request &, httplib::Response &response) {
+               response.set_content(backends_document, "application/json");
+             });
 
-    const std::string id = state.next_study_id();
-    const fs::path result_dir =
-        state.options.output_dir.empty() ? fs::current_path() : state.options.output_dir;
-    StudyOutcome outcome;
-    outcome.id = id;
-    const bool ran = state.solver.run_on_main_thread([&] {
-      state.log << "http: processing study " << id << '\n';
-      run_study(state.registry, state.probes, study, fs::current_path(), result_dir, id,
-                "study " + id, outcome, state.log);
-    });
-    if (!ran) {
-      response.status = 503;
-      response.set_content(error_json("sidecar is shutting down"), "application/json");
-      return;
-    }
+  server.Post(
+      "/api/studies", [&state](const httplib::Request &request, httplib::Response &response) {
+        fem::Study study;
+        try {
+          std::istringstream input(request.body);
+          study = fem::study_from_json(input);
+        } catch (const std::exception &error) {
+          response.status = 400;
+          response.set_content(error_json(error.what()), "application/json");
+          return;
+        }
 
-    const std::string document = outcome_json(outcome);
-    state.store(id, document);
-    response.set_content(document, "application/json");
+        const std::string id = state.enqueue();
+        const fs::path result_dir =
+            state.options.output_dir.empty() ? fs::current_path() : state.options.output_dir;
+
+        // The job outlives an asynchronous handler, so it owns its study copy.
+        auto job = [&state, id, study = std::move(study), result_dir] {
+          state.mark_running(id);
+          state.log << "http: processing study " << id << '\n';
+          StudyOutcome outcome;
+          outcome.id = id;
+          run_study(state.registry, state.probes, study, fs::current_path(), result_dir, id,
+                    "study " + id, outcome, state.log);
+          state.finish(outcome);
+        };
+
+        if (wants_blocking_run(request)) {
+          if (!state.solver.run_on_main_thread(std::move(job))) {
+            response.status = 503;
+            response.set_content(error_json("sidecar is shutting down"), "application/json");
+            return;
+          }
+          std::string document;
+          (void)state.find(id, document);
+          response.set_content(document, "application/json");
+          return;
+        }
+
+        if (!state.solver.submit(std::move(job))) {
+          response.status = 503;
+          response.set_content(error_json("sidecar is shutting down"), "application/json");
+          return;
+        }
+        response.status = 202;
+        response.set_content(status_json(id, "queued"), "application/json");
+      });
+
+  server.Get("/api/studies", [&state](const httplib::Request &, httplib::Response &response) {
+    response.set_content(state.list_json(), "application/json");
   });
 
   server.Get(R"(/api/studies/([A-Za-z0-9_-]+))",
@@ -640,6 +790,33 @@ int serve_http(const Options &options, fem::BackendRegistry &registry, Probes &p
                }
                response.set_content(document, "application/json");
              });
+
+  // Only files listed in the result's `outputs` array are served: the index
+  // selects one of them, so no client-supplied path reaches the file system.
+  server.Get(
+      R"(/api/studies/([A-Za-z0-9_-]+)/outputs/([0-9]{1,9}))",
+      [&state](const httplib::Request &request, httplib::Response &response) {
+        const std::string id(request.matches[1]);
+        const std::size_t index = std::stoul(request.matches[2].str());
+        std::string path;
+        const int status = state.output_path(id, index, path);
+        if (status == 404) {
+          response.status = 404;
+          response.set_content(error_json("unknown study id or output index"), "application/json");
+          return;
+        }
+        if (status == 409) {
+          response.status = 409;
+          response.set_content(error_json("study " + id + " has not finished"), "application/json");
+          return;
+        }
+        if (!fs::is_regular_file(path)) {
+          response.status = 404;
+          response.set_content(error_json("output file is missing: " + path), "application/json");
+          return;
+        }
+        response.set_file_content(path, "application/octet-stream");
+      });
 
   int bound_port = options.http_port;
   if (options.http_port == 0) {
@@ -686,9 +863,16 @@ void print_usage(std::ostream &out) {
          "\n"
          "HTTP API:\n"
          "  GET  /api/health          -> {\"status\":\"ok\"}\n"
-         "  POST /api/studies         body: a study document; response: its result\n"
-         "                            document with an \"id\"\n"
-         "  GET  /api/studies/<id>    the stored result document, or 404\n"
+         "  GET  /api/backends        -> {\"backends\":[{\"id\",\"modules\",...}]}\n"
+         "  POST /api/studies         body: a study document; queues it and answers\n"
+         "                            202 {\"id\",\"status\":\"queued\"}; with ?wait=1\n"
+         "                            runs it and answers its result document\n"
+         "  GET  /api/studies         -> {\"studies\":[{\"id\",\"status\"},...]}\n"
+         "  GET  /api/studies/<id>    {\"id\",\"status\"} while queued/running, then\n"
+         "                            the result document; 404 for an unknown id\n"
+         "  GET  /api/studies/<id>/outputs/<index>\n"
+         "                            the index-th file of the result's \"outputs\"\n"
+         "                            (octet-stream); 404 unknown, 409 not finished\n"
          "\n"
          "Finished studies are renamed to <study>.study.done.json or\n"
          "<study>.study.failed.json; the original file is never deleted.\n";

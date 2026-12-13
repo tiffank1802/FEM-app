@@ -238,8 +238,18 @@ a port and the sidecar prints `listening on http://127.0.0.1:<port>`.
 | Method and path | Body | Response |
 |---|---|---|
 | `GET /api/health` | - | `200` `{"status":"ok"}` |
-| `POST /api/studies` | a study document | `200` the result document with an `id`; `400` when the body is not a valid study |
-| `GET /api/studies/<id>` | - | `200` the stored result document; `404` for an unknown id |
+| `GET /api/backends` | - | `200` `{"backends":[{"id":"dealii-elasticity","name":...,"engine":"dealii","execution":"mpi","modules":["static_structural"],"description":"..."}, ...]}`, the registered backends in registration order (the first one supporting a module is its default) |
+| `POST /api/studies` | a study document | `202` `{"id":"1","status":"queued"}`: the study is queued, poll `GET /api/studies/<id>`; `400` when the body is not a valid study; `503` while shutting down |
+| `POST /api/studies?wait=1` | a study document | `200` the result document with an `id`, once the solve finished (the blocking form the Slint/web client uses); `400`/`503` as above |
+| `GET /api/studies` | - | `200` `{"studies":[{"id":"1","status":"done"}, ...]}` in submission order |
+| `GET /api/studies/<id>` | - | `200` `{"id":"1","status":"queued"}` or `{"id":"1","status":"running"}` while the job waits or runs, then the stored result document (`status` `done` or `failed`); `404` for an unknown id |
+| `GET /api/studies/<id>/outputs/<index>` | - | `200` the `index`-th file of the result's `outputs` array as `application/octet-stream` (the VTU for contour display); `404` for an unknown id or index, or a file that disappeared; `409` while the study is queued or running |
+
+A job goes through `queued -> running -> done | failed`; each transition
+replaces the stored document, so a client polling `GET /api/studies/<id>` sees
+the short job document until the result document appears. Only files listed in
+`outputs` are served: the index selects one of them, no client-supplied path
+reaches the file system.
 
 The result document is the same shape the watcher writes, with `id` instead of
 `study`:
@@ -255,17 +265,22 @@ The result document is the same shape the watcher writes, with `id` instead of
 ```
 
 - A study that parses but fails to run (missing mesh, solver error) is not an
-  HTTP error: the response is `200` with `"status": "failed"` and an `error`
-  field, like the watcher's `.study.failed.json`.
+  HTTP error: the result document has `"status": "failed"` and an `error`
+  field, like the watcher's `.study.failed.json` (`200` with `?wait=1`, and
+  the polled document otherwise).
 - Relative `mesh_path`s resolve against the sidecar's working directory, and
   `--output DIR` (default: the working directory) receives the solver output.
-- Stored results live in memory for the life of the process.
-- Solves are serialised and executed on the sidecar's main thread, because MPI
-  may only be used from the thread that initialised it; the health endpoint
-  stays responsive while a solve runs.
+- Stored jobs and results live in memory for the life of the process.
+- Solves are serialised and executed on the sidecar's main thread in
+  submission order, because MPI may only be used from the thread that
+  initialised it; the other endpoints stay responsive while a solve runs.
 
-The web build of the UI uses this API: `RemoteFemService` posts the study and
-receives the result document back through its submission callback (see
+The SolidCraft Simulation workspace (`docs/tasks/simulation-workspace.md`)
+uses the asynchronous form: it lists `/api/backends` for its solver dropdown,
+submits with `POST /api/studies`, follows the job and downloads the VTU
+outputs for contour display. The web build of the Slint UI uses the blocking
+form: `RemoteFemService` posts the study with `?wait=1` and receives the
+result document back through its submission callback (see
 `ui/web/README.md`). The HTTP server, the native client of the UI service and
 its test come from the vendored cpp-httplib (`third_party/httplib`).
 

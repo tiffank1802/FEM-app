@@ -47,7 +47,8 @@ public:
   void set_base_url(std::string base_url);
   std::string base_url() const;
 
-  /// POSTs @p study to /api/studies.
+  /// POSTs @p study to /api/studies?wait=1 (the blocking form: the sidecar
+  /// answers with the finished result document, not a queued job).
   ///
   /// Reports "running" once the request is handed to the transport, then the
   /// parsed response as "done" or "failed". A study rejected by validate() is
