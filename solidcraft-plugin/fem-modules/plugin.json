@@ -245,6 +245,40 @@
             "result_path": {"type": "string", "title": "Result file", "default": "", "description": "Result document to include, relative to the granted folder. Leave empty to read <study_name>.result.json."}
           }
         }
+      },
+      {
+        "name": "sidecar-start",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "title": "Start the FEM sidecar",
+          "description": "Starts the configured sidecar command as a native process SolidCraft supervises: a shell command line or a script, in an optional working directory, with an optional port.",
+          "x-solidcraft-field-order": "declared",
+          "properties": {
+            "command": {"type": "string", "title": "Command", "default": "", "description": "Shell command line to run, such as scripts/sidecar-daemon.sh supervise. Give it or Script."},
+            "script": {"type": "string", "title": "Script", "default": "", "description": "Executable path to run instead of a command."},
+            "cwd": {"type": "string", "title": "Working directory", "default": "", "description": "Folder the process runs in. Empty: SolidCraft's own."},
+            "port": {"type": "integer", "title": "Port", "default": 8080, "minimum": 1, "maximum": 65535, "description": "TCP port the sidecar listens on; exported to it as FEM_SIDECAR_PORT."}
+          }
+        }
+      },
+      {
+        "name": "sidecar-stop",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "title": "Stop the FEM sidecar",
+          "description": "Asks the running sidecar to exit: the one this SolidCraft started, or the one a pid file names."
+        }
+      },
+      {
+        "name": "sidecar-status",
+        "effect": "read",
+        "input_schema": {
+          "type": "object",
+          "title": "FEM sidecar status",
+          "description": "Reports whether the sidecar runs, its pid, command, working directory, port and log file, or how it exited."
+        }
       }
     ],
     "ribbon_groups": [
@@ -457,6 +491,31 @@
           }
         },
         {
+          "id": "fem-solver",
+          "title": "Solver",
+          "zones": ["right"],
+          "layout": {
+            "root": 0,
+            "nodes": [
+              {"widget": {"group": [1, 2, 3, 4, 5, 6]}},
+              {"widget": {"text": "FEM sidecar"}},
+              {"widget": {"text": "Start the sidecar from its dialog, then stop it or check it here. Start takes a command line or a script, a working directory and a port."}},
+              {"widget": {"form": {"bind": "/solver", "fields": [
+                {"key": "status", "label": "Status", "kind": "text", "choices": [], "on_change": null},
+                {"key": "pid", "label": "PID", "kind": "text", "choices": [], "on_change": null},
+                {"key": "command", "label": "Command", "kind": "text", "choices": [], "on_change": null},
+                {"key": "port", "label": "Port", "kind": "text", "choices": [], "on_change": null}
+              ]}}},
+              {"widget": {"toolbar": [
+                {"label": "Stop", "entry": "sidecar-stop"},
+                {"label": "Status", "entry": "sidecar-status"}
+              ]}},
+              {"widget": {"item-list": {"bind": "/solver/messages", "on_select": null}}},
+              {"widget": {"empty-state": "No sidecar started in this session: press Start."}}
+            ]
+          }
+        },
+        {
           "id": "fem-messages",
           "title": "Messages",
           "zones": ["bottom"],
@@ -495,23 +554,26 @@
               {"name": "Results", "entries": ["refresh-results", "create-report"]},
               {"name": "Workspace", "entries": ["workspace-enter", "workspace-exit"]}
             ]},
+            {"name": "Solver", "groups": [
+              {"name": "Process", "entries": ["sidecar-start", "sidecar-stop", "sidecar-status"]}
+            ]},
             {"name": "Materials", "groups": [
               {"name": "Library", "entries": ["materials", "use-material"]}
             ]}
           ],
-          "panels": [["left", ["fem-modules", "fem-materials"]], ["right", ["fem-study", "fem-results"]], ["bottom", ["fem-messages"]]],
+          "panels": [["left", ["fem-modules", "fem-materials"]], ["right", ["fem-study", "fem-solver", "fem-results"]], ["bottom", ["fem-messages"]]],
           "builtin_panels": ["browser", "history"],
           "on_enter": "workspace-enter",
           "on_exit": "workspace-exit"
         }
       ]
     },
-    "commands": ["file.export_step", "storage.get", "storage.set", "storage.patch"],
+    "commands": ["file.export_step", "storage.get", "storage.set", "storage.patch", "fem.sidecar_start", "fem.sidecar_stop", "fem.sidecar_status"],
     "data_format": 1,
     "limits": {"fuel": 10000000, "memory_mib": 64, "deadline_ms": 5000},
     "permissions": {
       "files": [{"name": "fem-studies", "read": true, "write": true}],
-      "command_groups": ["file"]
+      "command_groups": ["file", "fem"]
     }
   }
 }

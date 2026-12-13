@@ -95,6 +95,17 @@ overrides where the stop marker lives.
 
 ## Commands
 
+### From SolidCraft
+
+The FEM build of SolidCraft registers native `fem.sidecar_start`,
+`fem.sidecar_stop` and `fem.sidecar_status` commands, and the fem-modules
+plugin's Solver tab runs them (see
+[solidcraft-integration.md](solidcraft-integration.md#starting-the-sidecar-from-solidcraft)).
+Give the Solver tab a foreground command such as
+`scripts/sidecar-daemon.sh supervise` when you want it to track the process:
+`start` ensures the container and exits, so the tab reports it as exited once
+the shell is done.
+
 ### `scripts/sidecar-daemon.sh`
 
 | Command | Effect |

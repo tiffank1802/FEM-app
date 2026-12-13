@@ -1,0 +1,9 @@
+{
+  "entry": "sidecar-start",
+  "description": "Starts a long-running native sidecar command and reports its pid; a second start is refused while it runs.",
+  "design": "box.sc",
+  "params": {"command": "sleep 30", "port": 8123},
+  "expect": {
+    "reply": {"result": {"status": "running", "running": true, "started": true, "port": 8123}}
+  }
+}
